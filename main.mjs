@@ -677,7 +677,7 @@ function extractAgySubagentsFromHistory(parentSessionId, items) {
         model: input.Model || '',
         prompt: String(input.Prompt ?? ''),
         state: 'working',
-        updatedAt: Number(item.observedAt || Date.now()),
+        updatedAt: Number(item.observedAt || 0),
         isHiddenWorkspace: true,
         canReply: false,
         canStop: false,
@@ -1168,8 +1168,20 @@ export default async function activate(orca) {
           direction: 'tail',
           limit: 60,
         })
+        const activeNativeSubs = nativeSubs.filter((s) => s.parentSessionId === activeSessionId)
         const agySubs = extractAgySubagentsFromHistory(activeSessionId, hist?.page?.items ?? [])
         for (const s of agySubs) {
+          const alreadyTracked = activeNativeSubs.some(
+            (n) =>
+              (n.run && n.run === s.subagentId) ||
+              (n.title === s.title &&
+                (n.state === 'working' ||
+                  n.state === 'waiting' ||
+                  !s.updatedAt ||
+                  !n.startedAt ||
+                  Math.abs(n.startedAt - s.updatedAt) < 120000)),
+          )
+          if (alreadyTracked) continue
           items.push({
             ...s,
             parentTitle: parentTitleOf(activeSessionId),
