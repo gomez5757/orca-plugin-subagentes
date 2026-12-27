@@ -4,6 +4,7 @@ import { closeSync, existsSync, fstatSync, openSync, readSync, watch } from 'nod
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
+import { createTranslator, getMessages, resolveLocale } from './i18n.mjs'
 
 const require = createRequire(import.meta.url)
 
@@ -35,6 +36,10 @@ function parseSuffixes(raw) {
 }
 
 let hiddenWorktreeSuffixes = parseSuffixes(DEFAULT_HIDDEN_SUFFIXES)
+let languageSetting = 'auto'
+let panelLocales = null
+let activeLocale = resolveLocale({ setting: languageSetting })
+let t = createTranslator(activeLocale)
 
 function isHiddenWorktree(wt) {
   if (!hiddenWorktreeSuffixes.length) return false
@@ -45,8 +50,8 @@ function isHiddenWorktree(wt) {
 
 function workspaceLabelOf(wt) {
   const clean = String(wt ?? '').replace(/[\\/]+$/, '')
-  if (!clean) return 'Workspace'
-  if (isHiddenWorktree(clean)) return 'Subagents (background)'
+  if (!clean) return t('workspace.default')
+  if (isHiddenWorktree(clean)) return t('workspace.background')
   return basename(clean) || clean
 }
 
@@ -156,8 +161,34 @@ function findOrcaCli() {
   return candidates.find((p) => p === 'orca' || existsSync(p)) || 'orca'
 }
 
+const DISPATCH_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/
+const MAX_DISPATCH_ID_LEN = 200
+function isValidDispatchId(id) {
+  return typeof id === 'string' && id.length > 0 && id.length <= MAX_DISPATCH_ID_LEN && DISPATCH_ID_RE.test(id)
+}
+
+function validateCliArgs(args) {
+  if (!Array.isArray(args)) return
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === '--dispatch') {
+      const value = args[i + 1]
+      if (!isValidDispatchId(value)) throw new Error('invalid_dispatch_id')
+      i += 1
+    } else if (args[i] === '--to' && typeof args[i + 1] === 'string' && args[i + 1].startsWith('dispatch:')) {
+      const value = args[i + 1].slice('dispatch:'.length)
+      if (!isValidDispatchId(value)) throw new Error('invalid_dispatch_id')
+      i += 1
+    }
+  }
+}
+
 function runOrcaCli(args, stdinText) {
   return new Promise((resolve, reject) => {
+    try {
+      validateCliArgs(args)
+    } catch (error) {
+      return reject(error)
+    }
     const bin = findOrcaCli()
     const isCmd = process.platform === 'win32' && bin.toLowerCase().endsWith('.cmd')
     const cmd = isCmd ? 'cmd.exe' : bin
@@ -222,24 +253,29 @@ const RUN = 2
 const CHANGE = 3
 const ALERT = 4 // deleting or publishing must never be left out
 const GIT_PHRASES = {
-  status: [LOOK, 'Check pending changes'],
-  diff: [LOOK, 'Review changes'],
-  log: [LOOK, 'View commit history'],
-  show: [LOOK, 'View saved commit'],
-  blame: [LOOK, 'View commit history'],
-  grep: [LOOK, 'Search text in project'],
-  fetch: [RUN, 'Fetch remote changes'],
-  pull: [CHANGE, 'Pull remote changes'],
-  push: [ALERT, 'Push changes to remote'],
-  add: [RUN, 'Stage changes'],
-  commit: [CHANGE, 'Commit changes'],
-  clone: [CHANGE, 'Clone repository'],
-  checkout: [CHANGE, 'Switch branch or restore files'],
-  switch: [CHANGE, 'Switch branch'],
-  restore: [CHANGE, 'Restore files'],
-  reset: [CHANGE, 'Reset git changes'],
-  merge: [CHANGE, 'Merge branches'],
-  rebase: [CHANGE, 'Rebase changes'],
+  status: [LOOK, 'cmd.gitStatus'],
+  diff: [LOOK, 'cmd.gitDiff'],
+  log: [LOOK, 'cmd.gitLog'],
+  show: [LOOK, 'cmd.gitShow'],
+  blame: [LOOK, 'cmd.gitLog'],
+  grep: [LOOK, 'cmd.gitGrep'],
+  fetch: [RUN, 'cmd.gitFetch'],
+  pull: [CHANGE, 'cmd.gitPull'],
+  push: [ALERT, 'cmd.gitPush'],
+  add: [RUN, 'cmd.gitAdd'],
+  commit: [CHANGE, 'cmd.gitCommit'],
+  clone: [CHANGE, 'cmd.gitClone'],
+  checkout: [CHANGE, 'cmd.gitCheckout'],
+  switch: [CHANGE, 'cmd.gitSwitch'],
+  restore: [CHANGE, 'cmd.gitRestore'],
+  reset: [CHANGE, 'cmd.gitReset'],
+  merge: [CHANGE, 'cmd.gitMerge'],
+  rebase: [CHANGE, 'cmd.gitRebase'],
+}
+
+function formatTargetList(list) {
+  if (!list.length) return ''
+  return list.length > 1 ? t('cmd.moreFiles', { first: list[0], count: list.length - 1 }) : list[0]
 }
 
 function describeStage(words, vars) {
@@ -256,67 +292,70 @@ function describeStage(words, vars) {
   // The first argument of these is the pattern, not a file.
   if (/^(sed|awk|grep|rg|findstr|select-string)$/.test(name)) inputs.shift()
   const files = inputs.map(label).filter((f) => /\.\w{1,6}$/.test(f))
-  const on = (verb, list, fallback) =>
-    list.length ? `${verb} ${list[0]}${list.length > 1 ? ` and ${list.length - 1} more` : ''}` : fallback
+  const on = (targetKey, fallbackKey, list) =>
+    list.length ? t(targetKey, { target: formatTargetList(list) }) : t(fallbackKey)
   const script = plain.find((a) => /\.(py|m?js|cjs|ts|sh|ps1)$/i.test(a))
   const runScript = () => {
     const file = label(script)
     const next = args[args.indexOf(script) + 1] ?? ''
-    return file ? [RUN, `Run ${file}${/^[a-z][\w-]{1,20}$/i.test(next) ? ` (${next})` : ''}`] : null
+    if (!file) return null
+    const target = `${file}${/^[a-z][\w-]{1,20}$/i.test(next) ? ` (${next})` : ''}`
+    return [RUN, t('cmd.runTarget', { target })]
   }
   switch (name) {
     case 'git': {
       const i = args.findIndex((a, n) => !a.startsWith('-') && !/^-[Cc]$/.test(args[n - 1] ?? ''))
-      return GIT_PHRASES[args[i]] ?? [RUN, 'Run git command']
+      const entry = GIT_PHRASES[args[i]]
+      return entry ? [entry[0], t(entry[1])] : [RUN, t('cmd.gitOther')]
     }
     case 'cat': case 'type': case 'head': case 'tail': case 'get-content': case 'less':
       if (redirect >= 0) {
         const target = label(args[redirect + 1])
-        return [CHANGE, target ? `Write ${target}` : 'Write a file']
+        return [CHANGE, target ? t('cmd.writeTarget', { target }) : t('cmd.writeAnyFile')]
       }
-      return [LOOK, on('Read', files, 'Read files')]
+      return [LOOK, on('cmd.readTarget', 'cmd.readFiles', files)]
     case 'sed':
       return args.some((a) => /^(-\w*i|--in-place)/.test(a))
-        ? [CHANGE, on('Edit', files, 'Edit files')]
-        : [LOOK, on('Read', files, 'Read files')]
-    case 'awk': return [LOOK, on('Extract data from', files, 'Extract data')]
+        ? [CHANGE, on('cmd.editTarget', 'cmd.editFiles', files)]
+        : [LOOK, on('cmd.readTarget', 'cmd.readFiles', files)]
+    case 'awk': return [LOOK, on('cmd.extractFrom', 'cmd.extractData', files)]
     case 'grep': case 'rg': case 'findstr': case 'select-string':
-      return [LOOK, files.length === 1 ? `Search text in ${files[0]}` : 'Search text in files']
+      return [LOOK, files.length === 1 ? t('cmd.searchTextIn', { target: files[0] }) : t('cmd.searchText')]
     case 'ls': case 'dir': case 'find': case 'get-childitem': case 'stat': case 'du': case 'test-path':
-      return [LOOK, 'List files']
-    case 'wc': return [LOOK, 'Measure file size']
-    case 'diff': case 'cmp': return [LOOK, 'Compare files']
-    case 'df': case 'get-psdrive': return [LOOK, 'Check disk space']
-    case 'which': case 'where': case 'get-command': return [LOOK, 'Check installed command']
-    case 'tasklist': case 'ps': case 'get-process': case 'get-ciminstance': return [LOOK, 'List running processes']
-    case 'netstat': case 'ping': case 'get-nettcpconnection': return [LOOK, 'Check network connections']
-    case 'pdftotext': return [RUN, on('Read', files.filter((f) => /\.pdf$/i.test(f)), 'Read a PDF')]
-    case 'rm': case 'del': case 'rmdir': case 'remove-item': return [ALERT, on('Delete', files, 'Delete files')]
-    case 'cp': case 'copy': case 'copy-item': case 'robocopy': return [CHANGE, on('Copy', files.slice(0, 1), 'Copy files')]
-    case 'mv': case 'move': case 'move-item': case 'rename-item': return [CHANGE, on('Move', files.slice(0, 1), 'Move files')]
-    case 'mkdir': return [RUN, 'Create a folder']
-    case 'set-content': case 'out-file': case 'add-content': return [CHANGE, on('Write', files, 'Write a file')]
-    case 'taskkill': case 'kill': case 'stop-process': return [CHANGE, 'Stop a process']
-    case 'curl': case 'wget': case 'invoke-webrequest': case 'invoke-restmethod': return [RUN, 'Call web service']
-    case 'gh': return [RUN, 'Query or update GitHub']
-    case 'ssh': return [RUN, 'Connect via SSH']
+      return [LOOK, t('cmd.listFiles')]
+    case 'wc': return [LOOK, t('cmd.measureFileSize')]
+    case 'diff': case 'cmp': return [LOOK, t('cmd.compareFiles')]
+    case 'df': case 'get-psdrive': return [LOOK, t('cmd.checkDiskSpace')]
+    case 'which': case 'where': case 'get-command': return [LOOK, t('cmd.checkCommand')]
+    case 'tasklist': case 'ps': case 'get-process': case 'get-ciminstance': return [LOOK, t('cmd.listProcesses')]
+    case 'netstat': case 'ping': case 'get-nettcpconnection': return [LOOK, t('cmd.checkNetwork')]
+    case 'pdftotext': return [RUN, on('cmd.readPdfTarget', 'cmd.readPdf', files.filter((f) => /\.pdf$/i.test(f)))]
+    case 'rm': case 'del': case 'rmdir': case 'remove-item': return [ALERT, on('cmd.deleteTarget', 'cmd.deleteFiles', files)]
+    case 'cp': case 'copy': case 'copy-item': case 'robocopy': return [CHANGE, on('cmd.copyTarget', 'cmd.copyFiles', files.slice(0, 1))]
+    case 'mv': case 'move': case 'move-item': case 'rename-item': return [CHANGE, on('cmd.moveTarget', 'cmd.moveFiles', files.slice(0, 1))]
+    case 'mkdir': return [RUN, t('cmd.createFolder')]
+    case 'set-content': case 'out-file': case 'add-content': return [CHANGE, on('cmd.writeTarget', 'cmd.writeAnyFile', files)]
+    case 'taskkill': case 'kill': case 'stop-process': return [CHANGE, t('cmd.stopProcess')]
+    case 'curl': case 'wget': case 'invoke-webrequest': case 'invoke-restmethod': return [RUN, t('cmd.callWeb')]
+    case 'gh': return [RUN, t('cmd.github')]
+    case 'ssh': return [RUN, t('cmd.ssh')]
     case 'npm': case 'pnpm': case 'yarn': case 'pip': case 'winget': case 'brew': case 'apt': case 'apt-get': {
       const sub = plain[0] ?? ''
-      if (/^(install|i|ci|add)$/.test(sub)) return [CHANGE, 'Install packages or tools']
-      if (sub === 'test' || plain[1] === 'test') return [RUN, 'Run tests']
-      return [RUN, sub === 'run' && plain[1] ? `Run ${plain[1]}` : `Run ${name}`]
+      if (/^(install|i|ci|add)$/.test(sub)) return [CHANGE, t('cmd.installPackages')]
+      if (sub === 'test' || plain[1] === 'test') return [RUN, t('cmd.runTests')]
+      return [RUN, t('cmd.runTarget', { target: sub === 'run' && plain[1] ? plain[1] : name })]
     }
-    case 'pytest': case 'vitest': return [RUN, 'Run tests']
+    case 'pytest': case 'vitest': return [RUN, t('cmd.runTests')]
     case 'python': case 'python3': case 'py': case 'node': case 'bash': case 'sh': case 'zsh': case 'powershell': case 'pwsh': {
-      if (args.includes('-m') && /^(pytest|unittest)$/.test(args[args.indexOf('-m') + 1])) return [RUN, 'Run tests']
-      if (args.includes('--check') || args.includes('py_compile')) return [LOOK, 'Check code syntax']
-      if (args.some((a) => /^-(c|e|command|)$/i.test(a))) return [RUN, 'Run a script']
-      return (script && runScript()) || [RUN, 'Run a script']
+      if (args.includes('-m') && /^(pytest|unittest)$/.test(args[args.indexOf('-m') + 1])) return [RUN, t('cmd.runTests')]
+      if (args.includes('--check') || args.includes('py_compile')) return [LOOK, t('cmd.checkSyntax')]
+      if (args.some((a) => /^-(c|e|command|)$/i.test(a))) return [RUN, t('cmd.runScript')]
+      return (script && runScript()) || [RUN, t('cmd.runScript')]
     }
-    case 'orca': return [RUN, 'Query or control Orca']
-    case 'wsl': return [RUN, 'Run command in WSL']
-    case 'sleep': case 'start-sleep': return [0, 'Wait']
-    default: return /\.(py|m?js|sh|ps1)$/i.test(words[0]) ? [RUN, `Run ${fileName(words[0])}`] : null
+    case 'orca': return [RUN, t('cmd.controlOrca')]
+    case 'wsl': return [RUN, t('cmd.runWsl')]
+    case 'sleep': case 'start-sleep': return [0, t('cmd.wait')]
+    default: return /\.(py|m?js|sh|ps1)$/i.test(words[0]) ? [RUN, t('cmd.runTarget', { target: fileName(words[0]) })] : null
   }
 }
 
@@ -355,23 +394,27 @@ function describeCommand(command) {
     })
   }
   const best = [...new Map(found.map((f) => [f[1], f])).values()].sort((a, b) => b[0] - a[0]).slice(0, 2)
-  return best.map((f, i) => (i ? f[1].charAt(0).toLowerCase() + f[1].slice(1) : f[1])).join(' and ')
+  if (!best.length) return ''
+  if (best.length === 1) return best[0][1]
+  const lowerSecond = ['en', 'es', 'pt-BR', 'fr', 'ru'].includes(activeLocale)
+  const second = lowerSecond ? best[1][1].charAt(0).toLowerCase() + best[1][1].slice(1) : best[1][1]
+  return t('cmd.join', { a: best[0][1], b: second })
 }
 
 function stepTitle(name, input) {
   const file = fileName(input.file_path ?? input.path ?? input.edits?.[0]?.file_path)
   const query = input.query ?? input.search_queries?.[0] ?? input.objective ?? input.pattern
-  if (/^(Agent|Task|invoke_subagent)$/.test(name)) return `Launch subagent: ${input.description ?? input.Role ?? ''}`
+  if (/^(Agent|Task|invoke_subagent)$/.test(name)) return t('step.launchSubagent', { name: input.description ?? input.Role ?? '' })
   if (input.description) return String(input.description)
-  if (/^(Read|read_file|view_file)$/.test(name)) return `Read ${file}`
-  if (/^(Edit|edit_file|MultiEdit)$/.test(name)) return `Edit ${file}`
-  if (/^(Write|write_file)$/.test(name)) return `Write ${file}`
-  if (/^(Grep|Glob|grep_search)$/.test(name)) return `Search ${query ?? ''} in files`
-  if (name === 'ToolSearch') return 'Prepare tools'
-  if (name === 'Skill') return `Use skill ${input.skill ?? ''}`
-  if (/web_?search|search_web/i.test(name)) return `Search web: ${query ?? ''}`
+  if (/^(Read|read_file|view_file)$/.test(name)) return t('step.read', { target: file })
+  if (/^(Edit|edit_file|MultiEdit)$/.test(name)) return t('step.edit', { target: file })
+  if (/^(Write|write_file)$/.test(name)) return t('step.write', { target: file })
+  if (/^(Grep|Glob|grep_search)$/.test(name)) return t('step.searchInFiles', { query: query ?? '' })
+  if (name === 'ToolSearch') return t('step.prepareTools')
+  if (name === 'Skill') return t('step.useSkill', { name: input.skill ?? '' })
+  if (/web_?search|search_web/i.test(name)) return t('step.searchWeb', { query: query ?? '' })
   const url = input.url ?? input.urls?.[0]
-  if (url) return `Open ${String(url).replace(/^https?:\/\/(www\.)?/, '')}`
+  if (url) return t('step.openUrl', { url: String(url).replace(/^https?:\/\/(www\.)?/, '') })
   if (input.command) {
     const command = Array.isArray(input.command) ? input.command.join(' ') : String(input.command)
     return describeCommand(command) || commandGist(command)
@@ -542,7 +585,7 @@ function readNativeSubagentPrompt(item) {
   if (cached) return cached
   // Codex threads use a UUID as run id and store the prompt encrypted.
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-/.test(item.run)) {
-    return 'Codex stores this prompt encrypted, so it cannot be displayed here.'
+    return t('prompt.codexEncrypted')
   }
   const prompt =
     withReadOnlyDb(AGENT_DB_PATH, (db) => {
@@ -760,8 +803,25 @@ export default async function activate(orca) {
   }
 
   let uiCache = { at: 0, data: null }
+  const transcriptCache = new Map() // key -> { at, blocks, working }
+  let lastStatusKey = ''
+  let statusBarInFlight = false
+  let statusDebounce = null
+
   function invalidateUi() {
     uiCache.at = 0
+  }
+
+  function refreshLocale() {
+    const next = resolveLocale({ setting: languageSetting, navigatorLanguages: panelLocales })
+    if (next === activeLocale) return false
+    activeLocale = next
+    t = createTranslator(activeLocale)
+    transcriptCache.clear()
+    lastStatusKey = ''
+    wake()
+    scheduleStatusBar(150)
+    return true
   }
 
   async function loadSettings() {
@@ -771,6 +831,10 @@ export default async function activate(orca) {
       if (typeof raw?.hiddenWorktreeSuffixes === 'string') {
         hiddenWorktreeSuffixes = parseSuffixes(raw.hiddenWorktreeSuffixes)
       }
+      if (typeof raw?.language === 'string') {
+        languageSetting = raw.language
+      }
+      refreshLocale()
     } catch (error) {
       orca.log?.(`settings.get error: ${error?.message ?? error}`)
     }
@@ -841,8 +905,6 @@ export default async function activate(orca) {
     }
   }
 
-  const transcriptCache = new Map() // key -> { at, blocks, working }
-
   const rosterCache = new Map() // sessionId -> { at, tasks }
   async function liveCommandsOf(sessionId) {
     const cached = rosterCache.get(sessionId)
@@ -878,33 +940,33 @@ export default async function activate(orca) {
     sessionIds.forEach((parentSessionId, idx) => {
       const live = rosters[idx]
       const base = { kind: 'command', agent: 'command', model: '', parentSessionId, isHiddenWorkspace: true }
-      for (const t of live) {
-        const launch = readCommandLaunch(parentSessionId, t.toolUseId)
+      for (const task of live) {
+        const launch = readCommandLaunch(parentSessionId, task.toolUseId)
         const tail = readOutputTail(launch?.outputFile)
         out.push({
           ...base,
-          id: `cmd:${parentSessionId}:${t.id}`,
-          title: t.description || 'Command',
+          id: `cmd:${parentSessionId}:${task.id}`,
+          title: task.description || t('item.commandFallback'),
           state: 'working',
-          toolUseId: t.toolUseId,
-          updatedAt: Number(t.startedAt || 0),
+          toolUseId: task.toolUseId,
+          updatedAt: Number(task.startedAt || 0),
           lastMessage: tail?.text.split('\n').pop().slice(0, 280) || '',
         })
       }
       if (parentSessionId !== activeSessionId && parentSessionId !== openCommandSession) return
-      const liveIds = new Set(live.map((t) => t.id))
+      const liveIds = new Set(live.map((task) => task.id))
       for (const b of finishedCommandsOf(parentSessionId, [...liveIds].join())) {
         if (liveIds.has(b.taskId)) continue
         const code = /exit code (\d+)/.exec(b.summary || '')?.[1]
         out.push({
           ...base,
           id: `cmd:${parentSessionId}:${b.taskId}`,
-          title: b.label || b.summary || 'Unnamed command',
+          title: b.label || b.summary || t('item.unnamedCommand'),
           state: commandState(b.state),
           toolUseId: b.parentToolUseId || '',
           outputFile: b.outputFile || '',
           updatedAt: Number(b.settledAt),
-          lastMessage: commandState(b.state) === 'failed' && code ? `exit code ${code}` : '',
+          lastMessage: commandState(b.state) === 'failed' && code ? t('item.exitCode', { code }) : '',
         })
       }
     })
@@ -994,7 +1056,7 @@ export default async function activate(orca) {
         tabInfo?.tab?.title ||
         taskMeta?.title ||
         runMeta?.objective ||
-        `Worker ${String(w.dispatchId || '').slice(0, 10)}`
+        t('item.workerFallback', { id: String(w.dispatchId || '').slice(0, 10) })
 
       const wt = w.resource?.worktreeId || tabInfo?.worktree || ''
       items.push({
@@ -1044,7 +1106,7 @@ export default async function activate(orca) {
         parentTitle: '',
         fromActiveChat: false,
         isCurrentChat: false,
-        title: tab.title || rec?.title || 'Subagent',
+        title: tab.title || rec?.title || t('item.subagentFallback'),
         agent: tab.agent || rec?.provider || 'agent',
         model: rec?.model || '',
         state,
@@ -1072,7 +1134,7 @@ export default async function activate(orca) {
         parentTitle: '',
         fromActiveChat: !!activeSessionId && tab.sessionId === activeSessionId,
         isCurrentChat: !!activeSessionId && tab.sessionId === activeSessionId,
-        title: tab.title || rec?.title || 'Chat',
+        title: tab.title || rec?.title || t('item.chatFallback'),
         agent: tab.agent || rec?.provider || 'agent',
         model: rec?.model || '',
         state,
@@ -1093,7 +1155,7 @@ export default async function activate(orca) {
       items.push({
         ...s,
         parentTitle: parentTitleOf(s.parentSessionId),
-        workspaceName: pInfo?.workspaceName || 'Subagents',
+        workspaceName: pInfo?.workspaceName || t('workspace.subagents'),
         fromActiveChat: !!activeSessionId && s.parentSessionId === activeSessionId,
         isCurrentChat: false,
       })
@@ -1111,7 +1173,7 @@ export default async function activate(orca) {
           items.push({
             ...s,
             parentTitle: parentTitleOf(activeSessionId),
-            workspaceName: tabBySession.get(activeSessionId)?.workspaceName || 'Current chat',
+            workspaceName: tabBySession.get(activeSessionId)?.workspaceName || t('workspace.currentChat'),
             fromActiveChat: true,
             isCurrentChat: false,
           })
@@ -1228,10 +1290,10 @@ export default async function activate(orca) {
       const tail = readOutputTail(item.outputFile || launch?.outputFile)
       const working = item.state === 'working'
       const empty = !tail
-        ? 'Output for this command is not available.'
+        ? t('output.unavailable')
         : working
-          ? 'No output yet.'
-          : 'Finished with no output.'
+          ? t('output.noneYet')
+          : t('output.finishedEmpty')
       return {
         blocks: [
           { id: `${item.id}:prompt`, type: 'prompt', text: launch?.command || item.title },
@@ -1256,7 +1318,7 @@ export default async function activate(orca) {
     const blocksSig = payload.blocks
       .map((b) => `${b.id}:${b.text.length}:${b.live ? 1 : 0}:${b.state || ''}`)
       .join('|')
-    return `${payload.activeSessionId || ''}#${payload.selectedId || ''}#${itemsSig}#${blocksSig}`
+    return `${payload.locale || ''}#${payload.activeSessionId || ''}#${payload.selectedId || ''}#${itemsSig}#${blocksSig}`
   }
 
   async function buildSnapshot() {
@@ -1279,6 +1341,8 @@ export default async function activate(orca) {
       : 'done'
 
     const payload = {
+      locale: activeLocale,
+      i18n: getMessages(activeLocale),
       activeSessionId,
       activeTitle,
       selectedId,
@@ -1340,9 +1404,10 @@ export default async function activate(orca) {
   })
 
   orca.panels.handle('send', async (input) => {
-    const dispatchId = String(input?.dispatchId ?? '').trim()
+    const dispatchId = typeof input?.dispatchId === 'string' ? input.dispatchId : ''
     const text = String(input?.text ?? '').trim()
-    if (!dispatchId || !text) return { ok: false, error: 'Missing recipient or message.' }
+    if (!dispatchId || !text) return { ok: false, error: t('error.missingRecipientOrMessage') }
+    if (!isValidDispatchId(dispatchId)) return { ok: false, error: t('error.invalidDispatchId') }
     try {
       await runOrcaCli(
         [
@@ -1369,8 +1434,9 @@ export default async function activate(orca) {
   })
 
   orca.panels.handle('stop', async (input) => {
-    const dispatchId = String(input?.dispatchId ?? '').trim()
-    if (!dispatchId) return { ok: false, error: 'This subagent cannot be stopped from here.' }
+    const dispatchId = typeof input?.dispatchId === 'string' ? input.dispatchId : ''
+    if (!dispatchId) return { ok: false, error: t('error.cannotStop') }
+    if (!isValidDispatchId(dispatchId)) return { ok: false, error: t('error.invalidDispatchId') }
     try {
       await runOrcaCli(['orchestration', 'worker-stop', '--dispatch', dispatchId, '--json'])
       transcriptCache.clear()
@@ -1383,8 +1449,9 @@ export default async function activate(orca) {
   })
 
   orca.panels.handle('release', async (input) => {
-    const dispatchId = String(input?.dispatchId ?? '').trim()
-    if (!dispatchId) return { ok: false, error: 'This worker cannot be released from here.' }
+    const dispatchId = typeof input?.dispatchId === 'string' ? input.dispatchId : ''
+    if (!dispatchId) return { ok: false, error: t('error.cannotRelease') }
+    if (!isValidDispatchId(dispatchId)) return { ok: false, error: t('error.invalidDispatchId') }
     try {
       await runOrcaCli(['orchestration', 'worker-release', '--dispatch', dispatchId, '--json'])
       transcriptCache.clear()
@@ -1397,18 +1464,15 @@ export default async function activate(orca) {
     }
   })
 
-  orca.panels.handle('openTab', async (input) => {
-    const sessionId = String(input?.sessionId ?? '').trim()
-    if (!sessionId) return { ok: false }
-    try {
-      await rpcCall('agentSession.reveal', { sessionId })
-      return { ok: true }
-    } catch (error) {
-      return { ok: false, error: error.message }
-    }
-  })
-
   orca.panels.handle('wait', async (input, { signal }) => {
+    if (Array.isArray(input?.locales)) {
+      const incoming = input.locales.filter((v) => typeof v === 'string' && v.trim())
+      const prev = Array.isArray(panelLocales) ? panelLocales.join(',') : ''
+      if (incoming.length && incoming.join(',') !== prev) {
+        panelLocales = incoming
+        refreshLocale()
+      }
+    }
     const lastSig = input?.sig || ''
     const until = Date.now() + 20000
     for (;;) {
@@ -1421,8 +1485,6 @@ export default async function activate(orca) {
   })
 
   // Status bar badge: visible only while >= 1 subagent/worker is actively running or waiting.
-  let lastStatusKey = ''
-  let statusBarInFlight = false
   async function updateStatusBar() {
     if (!orca.host.has('statusBar.update') || statusBarInFlight) return
     statusBarInFlight = true
@@ -1432,8 +1494,8 @@ export default async function activate(orca) {
         (i) => (i.kind === 'worker' || i.kind === 'subagent') && (i.state === 'working' || i.state === 'waiting'),
       )
       const count = working.length
-      const text = count === 1 ? '1 subagent' : `${count} subagents`
-      const key = `${count}|${text}`
+      const text = count === 1 ? t('status.one') : t('status.many', { count })
+      const key = `${activeLocale}|${count}|${text}`
       if (key === lastStatusKey) return
       lastStatusKey = key
       await orca.host.call('statusBar.update', {
@@ -1445,14 +1507,13 @@ export default async function activate(orca) {
         tooltip:
           count > 0
             ? working.map((w) => `${w.title} (${w.agent})`).join('\n')
-            : 'No active subagents',
+            : t('status.noneActive'),
       })
     } finally {
       statusBarInFlight = false
     }
   }
 
-  let statusDebounce = null
   function scheduleStatusBar(delayMs = 300) {
     if (!orca.host.has('statusBar.update')) return
     if (statusDebounce) return

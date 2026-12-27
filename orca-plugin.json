@@ -5,7 +5,7 @@
   "id": "subagentes",
   "publisher": "gomez5757",
   "name": "Subagents & Workers",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Live right-sidebar viewer and controller for native subagents, orchestration workers, and background commands in Orca.",
   "license": "MIT",
   "repository": "https://github.com/gomez5757/orca-plugin-subagentes",
@@ -38,6 +38,25 @@
         "description": "Comma-separated path suffixes (case-insensitive) for background worker worktrees grouped under 'Subagents (background)'. Leave empty to disable special grouping.",
         "type": "string",
         "default": ".orca/subagents"
+      },
+      {
+        "key": "language",
+        "title": "Language",
+        "description": "Display language for the panel and status bar. Use 'auto' to detect from your system or browser.",
+        "type": "string",
+        "default": "auto",
+        "enum": [
+          "auto",
+          "en",
+          "zh-CN",
+          "es",
+          "ja",
+          "ko",
+          "pt-BR",
+          "de",
+          "fr",
+          "ru"
+        ]
       }
     ]
   },

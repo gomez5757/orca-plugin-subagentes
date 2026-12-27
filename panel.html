@@ -134,10 +134,17 @@
       #quick-switch { flex:1; min-width:0; padding:4px 2px; border:0; border-radius:6px; background:transparent; color:var(--orca-foreground,#ececec); font:inherit; font-size:15px; font-weight:600; cursor:pointer; outline:none; text-overflow:ellipsis; }
       #quick-switch:focus-visible { outline:2px solid var(--orca-ring,#74acff); }
       #quick-switch option { background:var(--orca-card,#161616); color:var(--orca-foreground,#ececec); font-size:13px; font-weight:400; }
-      .reader-row2 { display:flex; align-items:center; justify-content:space-between; gap:8px; padding-left:34px; }
-      .reader-meta { display:flex; align-items:center; gap:8px; min-width:0; font-size:12.5px; color:var(--orca-muted-foreground,#a0a0a0); }
-      .reader-meta-text { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-      .reader-actions { display:flex; align-items:center; gap:5px; flex-shrink:0; }
+      .reader-row2 { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 8px; padding-left:34px; margin-top:2px; }
+      .reader-meta { display:flex; align-items:center; gap:8px; flex:1 1 180px; min-width:0; font-size:12.5px; color:var(--orca-muted-foreground,#a0a0a0); }
+      .reader-meta-text { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .reader-actions { display:flex; align-items:center; flex-wrap:wrap; justify-content:flex-end; gap:5px; flex-shrink:0; margin-left:auto; }
+      @media (max-width: 400px) {
+        .reader-head { padding:10px 12px 10px 8px; }
+        .reader-row2 { padding-left:6px; margin-top:4px; }
+        .reader-meta { flex:1 1 100%; }
+        .reader-meta-text { white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; }
+        .reader-actions { width:100%; margin-left:0; justify-content:flex-end; }
+      }
       .mini-btn {
         display: inline-flex;
         align-items: center;
@@ -506,7 +513,6 @@
               <button id="btn-steps" class="mini-btn active" title="Show or hide steps">Hide steps</button>
               <button id="btn-release" class="mini-btn warn" style="display:none" title="Release terminal for this finished worker">Release</button>
               <button id="btn-stop" class="mini-btn danger" style="display:none">Stop</button>
-              <button id="btn-tab" class="mini-btn" style="display:none" title="Open this tab in Orca">↗</button>
             </div>
           </div>
         </div>
@@ -542,7 +548,6 @@
       var btnStepsEl = document.getElementById('btn-steps')
       var btnReleaseEl = document.getElementById('btn-release')
       var btnStopEl = document.getElementById('btn-stop')
-      var btnTabEl = document.getElementById('btn-tab')
       var streamEl = document.getElementById('stream')
       var scrollBottomEl = document.getElementById('scroll-bottom')
       var feedbackEl = document.getElementById('feedback')
@@ -552,6 +557,8 @@
 
       var lastSig = ''
       var currentSnap = null
+      var currentLocale = ''
+      var i18n = {}
       var scope = 'this' // 'this' | 'all'
       var openGroups = Object.create(null)
       var fullLists = Object.create(null)
@@ -563,6 +570,43 @@
       var lastRenderedChatKey = ''
       var openStepIds = Object.create(null)
       var expandedPromptIds = Object.create(null)
+
+      function t(key, vars) {
+        var tpl = Object.prototype.hasOwnProperty.call(i18n, key) ? i18n[key] : key
+        if (!vars) return tpl
+        return String(tpl).replace(/\{(\w+)\}/g, function (match, name) {
+          return Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match
+        })
+      }
+
+      function applyStaticI18n(locale) {
+        if (locale) document.documentElement.lang = locale
+        var thisBtn = scopeEl.querySelector('[data-scope="this"]')
+        var allBtn = scopeEl.querySelector('[data-scope="all"]')
+        if (thisBtn) thisBtn.textContent = t('nav.thisChat')
+        if (allBtn) allBtn.textContent = t('nav.all')
+        btnSearchEl.title = t('nav.search')
+        btnSearchEl.setAttribute('aria-label', t('nav.search'))
+        searchInputEl.placeholder = t('nav.searchPlaceholder')
+        btnBackEl.title = t('reader.back')
+        btnBackEl.setAttribute('aria-label', t('reader.back'))
+        quickSwitchEl.title = t('reader.quickSwitch')
+        btnStepsEl.title = t('reader.toggleSteps')
+        btnStepsEl.textContent = showSteps ? t('reader.hideSteps') : t('reader.showSteps')
+        btnReleaseEl.title = t('reader.releaseTooltip')
+        btnReleaseEl.textContent = t('action.release')
+        btnStopEl.textContent = t('action.stop')
+        scrollBottomEl.textContent = t('reader.jumpBottom')
+        replyInputEl.placeholder = t('reply.placeholder')
+        replySendEl.textContent = t('reply.send')
+      }
+
+      function browserLocales() {
+        if (Array.isArray(navigator.languages) && navigator.languages.length) {
+          return navigator.languages.slice()
+        }
+        return navigator.language ? [navigator.language] : []
+      }
 
       streamEl.addEventListener('scroll', function () {
         var atBottom = streamEl.scrollTop + streamEl.clientHeight >= streamEl.scrollHeight - 36
@@ -586,18 +630,18 @@
       function formatRelTime(ts) {
         if (!ts) return ''
         var diff = Math.max(0, Math.floor((Date.now() - ts) / 1000))
-        if (diff < 45) return 'now'
-        if (diff < 3600) return Math.floor(diff / 60) + 'm ago'
-        if (diff < 86400) return Math.floor(diff / 3600) + 'h ago'
-        return Math.floor(diff / 86400) + 'd ago'
+        if (diff < 45) return t('time.now')
+        if (diff < 3600) return t('time.minutesAgo', { count: Math.floor(diff / 60) })
+        if (diff < 86400) return t('time.hoursAgo', { count: Math.floor(diff / 3600) })
+        return t('time.daysAgo', { count: Math.floor(diff / 86400) })
       }
 
       function stateLabel(st) {
-        if (st === 'working') return 'working'
-        if (st === 'waiting') return 'waiting'
-        if (st === 'failed') return 'failed'
-        if (st === 'stopped') return 'stopped'
-        return 'done'
+        if (st === 'working') return t('state.working')
+        if (st === 'waiting') return t('state.waiting')
+        if (st === 'failed') return t('state.failed')
+        if (st === 'stopped') return t('state.stopped')
+        return t('state.done')
       }
 
       function providerMeta(agent) {
@@ -611,7 +655,7 @@
         if (a.indexOf('claude') >= 0) {
           return { label: 'Claude', cls: 'claude' }
         }
-        return { label: agent || 'agent', cls: '' }
+        return { label: agent || t('provider.agent'), cls: '' }
       }
 
       function shortModel(model) {
@@ -644,7 +688,7 @@
               esc(lang) +
               '</span><button type="button" class="copy-btn" data-copy="' +
               encodeURIComponent(codeBody) +
-              '">Copy</button></div>' +
+              '">' + esc(t('code.copy')) + '</button></div>' +
               '<pre><code>' +
               esc(codeBody) +
               '</code></pre></div>'
@@ -751,9 +795,9 @@
         var raw = decodeURIComponent(btn.getAttribute('data-copy') || '')
         if (navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard.writeText(raw).then(function () {
-            btn.textContent = 'Copied'
+            btn.textContent = t('code.copied')
             setTimeout(function () {
-              btn.textContent = 'Copy'
+              btn.textContent = t('code.copy')
             }, 1300)
           })
         }
@@ -812,7 +856,7 @@
 
       btnStepsEl.addEventListener('click', function () {
         showSteps = !showSteps
-        btnStepsEl.textContent = showSteps ? 'Hide steps' : 'Show steps'
+        btnStepsEl.textContent = showSteps ? t('reader.hideSteps') : t('reader.showSteps')
         lastRenderedChatKey = ''
         if (currentSnap) renderReader(currentSnap)
       })
@@ -837,7 +881,7 @@
         orca.plugin
           .request('stop', { dispatchId: sel.dispatchId })
           .then(function (r) {
-            if (!r || !r.ok) showFeedback((r && r.error) || 'Could not stop worker.')
+            if (!r || !r.ok) showFeedback((r && r.error) || t('error.couldNotStop'))
           })
           .catch(function (e) {
             showFeedback(String(e))
@@ -854,7 +898,7 @@
         orca.plugin
           .request('release', { dispatchId: sel.dispatchId })
           .then(function (r) {
-            if (!r || !r.ok) showFeedback((r && r.error) || 'Could not release worker.')
+            if (!r || !r.ok) showFeedback((r && r.error) || t('error.couldNotRelease'))
           })
           .catch(function (e) {
             showFeedback(String(e))
@@ -862,12 +906,6 @@
           .finally(function () {
             btnReleaseEl.disabled = false
           })
-      })
-
-      btnTabEl.addEventListener('click', function () {
-        var sel = currentSnap && currentSnap.selected
-        if (!sel || !sel.sessionId) return
-        orca.plugin.request('openTab', { sessionId: sel.sessionId }).catch(function () {})
       })
 
       function sendReply() {
@@ -884,7 +922,7 @@
               replyInputEl.style.height = '36px'
               showFeedback('')
             } else {
-              showFeedback((r && r.error) || 'Could not send message.')
+              showFeedback((r && r.error) || t('error.couldNotSend'))
             }
           })
           .catch(function (e) {
@@ -912,13 +950,13 @@
         return it.state === 'working' || it.state === 'waiting'
       }
 
-      function plural(n, one, many) {
-        return n + ' ' + (n === 1 ? one : many)
+      function pluralKey(n, oneKey, manyKey) {
+        return t(n === 1 ? oneKey : manyKey, { count: n })
       }
 
       // Reader fetches up to the latest 25 subagents per chat.
-      function countText(n, one, many) {
-        return n >= 25 ? 'latest ' + n : plural(n, one, many)
+      function countText(n, oneKey, manyKey) {
+        return n >= 25 ? t('list.latestCount', { count: n }) : pluralKey(n, oneKey, manyKey)
       }
 
       function plainLine(text) {
@@ -926,7 +964,7 @@
       }
 
       function chatName(title) {
-        return /^\d+$/.test(title || '') ? 'Chat ' + title : title
+        return /^\d+$/.test(title || '') ? t('chat.numbered', { title: title }) : title
       }
 
       function inScope(it) {
@@ -958,24 +996,24 @@
         var st = it.state || 'done'
         row.innerHTML =
           '<svg class="ico ' + esc(st) + '" role="img" aria-label="' + esc(stateLabel(st)) + '"><use href="#i-' + esc(st) + '"/></svg>'
-        row.appendChild(el('span', 'row-title', it.title || 'Untitled'))
+        row.appendChild(el('span', 'row-title', it.title || t('row.untitled')))
         row.appendChild(el('span', 'row-time', formatRelTime(it.updatedAt)))
 
         var note = plainLine(it.lastMessage)
-        if (st === 'failed') note = 'Failed' + (note ? ': ' + note : '')
-        if (st === 'stopped') note = 'Stopped before finishing'
-        if (st === 'waiting') note = 'Waiting for reply'
-        if (it.kind === 'command') note = 'Command' + (note ? ' · ' + note : '')
+        if (st === 'failed') note = note ? t('row.failedWithNote', { note: note }) : t('row.failed')
+        if (st === 'stopped') note = t('row.stopped')
+        if (st === 'waiting') note = t('row.waiting')
+        if (it.kind === 'command') note = note ? t('row.commandWithNote', { note: note }) : t('item.commandFallback')
         if (note) row.appendChild(el('span', 'row-note ' + st, note))
 
         if (it.canRelease && it.dispatchId) {
-          var rel = el('button', 'card-release', 'Release')
+          var rel = el('button', 'card-release', t('action.release'))
           rel.type = 'button'
-          rel.title = 'Finished, but still open. Click to release.'
+          rel.title = t('row.releaseTooltip')
           rel.addEventListener('click', function (ev) {
             ev.stopPropagation()
             rel.disabled = true
-            rel.textContent = 'Releasing...'
+            rel.textContent = t('row.releasing')
             orca.plugin
               .request('release', { dispatchId: it.dispatchId })
               .then(function (r) {
@@ -983,7 +1021,7 @@
               })
               .catch(function (e) {
                 rel.disabled = false
-                rel.textContent = 'Failed. Retry'
+                rel.textContent = t('row.releaseRetry')
                 rel.title = String((e && e.message) || e)
               })
           })
@@ -1007,7 +1045,7 @@
           container.appendChild(makeRow(it))
         })
         if (shown.length < arr.length) {
-          var more = el('button', 'more', 'Show ' + (arr.length - shown.length) + ' more')
+          var more = el('button', 'more', t('list.showMore', { count: arr.length - shown.length }))
           more.addEventListener('click', function () {
             fullLists[key] = true
             renderList(currentSnap)
@@ -1019,7 +1057,7 @@
       function renderList(snap) {
         var mine = (snap.items || []).filter(inScope)
         var items = mine.filter(matchesSearch)
-        var key = JSON.stringify([scope, searchQuery, snap.activeSessionId, items, fullLists, Math.floor(Date.now() / 60000)])
+        var key = JSON.stringify([currentLocale, scope, searchQuery, snap.activeSessionId, items, fullLists, Math.floor(Date.now() / 60000)])
         if (key === lastListKey) return
         lastListKey = key
 
@@ -1036,22 +1074,22 @@
         }).length
         var waiting = live.length - working - commands
         var parts = []
-        if (working) parts.push(plural(working, 'subagent running', 'subagents running'))
-        if (commands) parts.push(plural(commands, 'command running', 'commands running'))
-        if (waiting) parts.push(plural(waiting, 'waiting', 'waiting'))
-        chatListEl.appendChild(el('p', 'headline', parts.join(', ') || 'Nothing running'))
-        var sub = 'Across all open chats'
+        if (working) parts.push(pluralKey(working, 'headline.subagentOne', 'headline.subagentMany'))
+        if (commands) parts.push(pluralKey(commands, 'headline.commandOne', 'headline.commandMany'))
+        if (waiting) parts.push(t('headline.waiting', { count: waiting }))
+        chatListEl.appendChild(el('p', 'headline', parts.join(t('sep.list')) || t('headline.nothingRunning')))
+        var sub = t('subline.allChats')
         if (scope === 'this') {
           sub = !snap.activeSessionId
-            ? 'Open a chat to see its subagents'
+            ? t('subline.openChat')
             : mine.length
-              ? 'In ' + (chatName(snap.activeTitle) || 'this chat')
-              : (chatName(snap.activeTitle) || 'This chat') + ' has not launched any subagents or commands'
+              ? t('subline.inChat', { chat: chatName(snap.activeTitle) || t('subline.thisChatLower') })
+              : t('subline.noneInChat', { chat: chatName(snap.activeTitle) || t('nav.thisChat') })
         }
         chatListEl.appendChild(el('p', 'subline', sub))
 
         if (searchQuery && !items.length) {
-          chatListEl.appendChild(el('div', 'empty', 'Nothing matches "' + searchQuery + '".'))
+          chatListEl.appendChild(el('div', 'empty', t('list.noMatches', { query: searchQuery })))
         } else if (scope === 'this') {
           renderThis(items)
         } else {
@@ -1081,13 +1119,13 @@
           chatListEl.appendChild(box)
         }
         if (rest.length) {
-          var head = el('p', 'sec', 'Finished')
-          head.appendChild(el('span', '', countText(rest.length, 'subagent', 'subagents')))
+          var head = el('p', 'sec', t('list.finished'))
+          head.appendChild(el('span', '', countText(rest.length, 'count.subagentOne', 'count.subagentMany')))
           chatListEl.appendChild(head)
           appendRows(chatListEl, rest, 'this', 10)
         }
         if (oldCommands.length) {
-          chatListEl.appendChild(el('p', 'sec', 'Finished commands'))
+          chatListEl.appendChild(el('p', 'sec', t('list.finishedCommands')))
           appendRows(chatListEl, oldCommands, 'commands', 5)
         }
       }
@@ -1104,10 +1142,10 @@
           var det = el('details', 'grp')
           det.open = searchQuery ? true : k in openGroups ? openGroups[k] : live > 0
           var sum = el('summary')
-          var name = el('b', '', chatName(arr[0].parentTitle) || 'No parent chat')
+          var name = el('b', '', chatName(arr[0].parentTitle) || t('list.noParentChat'))
           if (arr[0].parentWorkspaceName) name.appendChild(el('i', '', arr[0].parentWorkspaceName))
           sum.appendChild(name)
-          sum.appendChild(el('span', '', live ? live + ' running' : countText(arr.length, 'finished', 'finished')))
+          sum.appendChild(el('span', '', live ? t('list.runningCount', { count: live }) : countText(arr.length, 'list.finishedCountOne', 'list.finishedCount')))
           sum.addEventListener('click', function () {
             openGroups[k] = !det.open
           })
@@ -1173,11 +1211,10 @@
         })
 
         readerDotEl.className = 'dot ' + (sel.state || 'done')
-        var state = stateLabel(sel.state)
-        var metaParts = [state.charAt(0).toUpperCase() + state.slice(1)]
+        var metaParts = [stateLabel(sel.state)]
         if (sel.model) metaParts.push(modelName(sel.model))
-        else metaParts.push(sel.kind === 'command' ? 'Command' : providerMeta(sel.agent).label)
-        if (sel.parentTitle) metaParts.push('from ' + chatName(sel.parentTitle))
+        else metaParts.push(sel.kind === 'command' ? t('item.commandFallback') : providerMeta(sel.agent).label)
+        if (sel.parentTitle) metaParts.push(t('reader.fromChat', { chat: chatName(sel.parentTitle) }))
         else if (sel.workspaceName && !sel.isHiddenWorkspace) metaParts.push(sel.workspaceName)
         readerMetaTextEl.textContent = metaParts.join(' · ')
 
@@ -1188,12 +1225,13 @@
           : 'none'
         btnReleaseEl.style.display = sel.canRelease ? 'inline-flex' : 'none'
         btnStopEl.style.display = sel.canStop ? 'inline-flex' : 'none'
-        btnTabEl.style.display = sel.sessionId ? 'inline-flex' : 'none'
         replyBarEl.style.display = sel.canReply ? 'flex' : 'none'
 
         // Avoid clearing DOM / text selection if nothing changed in this chat's blocks
         var blocks = snap.blocks || []
         var renderKey =
+          currentLocale +
+          '|' +
           sel.id +
           '|' +
           sel.state +
@@ -1234,7 +1272,7 @@
           var empty = document.createElement('div')
           empty.className = 'empty'
           empty.textContent =
-            sel.state === 'working' ? 'Starting reply...' : 'No visible messages from this subagent yet.'
+            sel.state === 'working' ? t('reader.startingReply') : t('reader.noMessages')
           streamEl.appendChild(empty)
           return
         }
@@ -1246,7 +1284,7 @@
 
             var head = document.createElement('div')
             head.className = 'msg-user-head'
-            head.textContent = sel.kind === 'chat' ? 'You' : sel.kind === 'command' ? 'Command' : 'Task'
+            head.textContent = sel.kind === 'chat' ? t('prompt.you') : sel.kind === 'command' ? t('item.commandFallback') : t('prompt.task')
             box.appendChild(head)
 
             var body = document.createElement('div')
@@ -1261,11 +1299,11 @@
             if (isLong) {
               var exp = document.createElement('button')
               exp.className = 'expand-link'
-              exp.textContent = isExpanded ? 'Collapse' : 'Show full'
+              exp.textContent = isExpanded ? t('prompt.collapse') : t('prompt.showFull')
               exp.addEventListener('click', function () {
                 expandedPromptIds[g.id] = !expandedPromptIds[g.id]
                 body.classList.toggle('clamped', !expandedPromptIds[g.id])
-                exp.textContent = expandedPromptIds[g.id] ? 'Collapse' : 'Show full'
+                exp.textContent = expandedPromptIds[g.id] ? t('prompt.collapse') : t('prompt.showFull')
               })
               box.appendChild(exp)
             }
@@ -1280,8 +1318,8 @@
             var nFailed = g.items.filter(function (it) {
               return it.state === 'failed'
             }).length
-            var label = nActions ? plural(nActions, 'step', 'steps') : 'Reasoning'
-            if (nFailed) label += ', ' + nFailed + ' failed'
+            var label = nActions ? pluralKey(nActions, 'steps.one', 'steps.many') : t('steps.reasoning')
+            if (nFailed) label = t('steps.withFailed', { label: label, count: nFailed })
             var sum = el('summary')
             sum.innerHTML =
               '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>'
@@ -1294,7 +1332,7 @@
             var sbody = el('div', 'steps-body')
             var hiddenCount = fullLists[g.id] || g.items.length <= 14 ? 0 : g.items.length - 12
             if (hiddenCount) {
-              var older = el('button', 'more older', 'Show ' + hiddenCount + ' earlier')
+              var older = el('button', 'more older', t('steps.showEarlier', { count: hiddenCount }))
               older.addEventListener('click', function () {
                 fullLists[g.id] = true
                 var frag = document.createDocumentFragment()
@@ -1323,7 +1361,7 @@
         if (sel.state === 'working') {
           var liveEl = document.createElement('div')
           liveEl.className = 'live-banner'
-          liveEl.innerHTML = icon('working') + '<span>' + (sel.kind === 'command' ? 'Running' : 'Working') + '</span>'
+          liveEl.innerHTML = icon('working') + '<span>' + esc(sel.kind === 'command' ? t('banner.running') : t('banner.working')) + '</span>'
           streamEl.appendChild(liveEl)
         }
 
@@ -1335,6 +1373,13 @@
       }
 
       function render(snap) {
+        if (snap.i18n) i18n = snap.i18n
+        if (snap.locale && snap.locale !== currentLocale) {
+          currentLocale = snap.locale
+          lastListKey = ''
+          lastRenderedChatKey = ''
+          applyStaticI18n(currentLocale)
+        }
         // When switching chats, return to the subagent list of the newly active chat.
         var changed =
           currentSnap && snap.activeSessionId && lastChatId && snap.activeSessionId !== lastChatId && scope === 'this'
@@ -1357,7 +1402,7 @@
 
       function loop() {
         orca.plugin
-          .request('wait', { sig: lastSig }, { timeoutMs: 30000 })
+          .request('wait', { sig: lastSig, locales: browserLocales() }, { timeoutMs: 30000 })
           .then(
             function (snap) {
               render(snap)
