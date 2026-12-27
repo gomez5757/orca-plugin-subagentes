@@ -1,0 +1,52 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "subagentes",
+  "publisher": "gomez5757",
+  "name": "Subagents & Workers",
+  "version": "1.0.0",
+  "description": "Live right-sidebar viewer and controller for native subagents, orchestration workers, and background commands in Orca.",
+  "license": "MIT",
+  "repository": "https://github.com/gomez5757/orca-plugin-subagentes",
+  "engines": {
+    "orca": ">=1.4.300"
+  },
+  "pluginApi": 1,
+  "main": "main.mjs",
+  "contributes": {
+    "panels": [
+      {
+        "id": "subagentes",
+        "title": "Subagents",
+        "icon": "bot",
+        "entry": "panel.html"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "activos",
+        "text": "Subagents",
+        "icon": "bot",
+        "tooltip": "Subagents and workers currently running"
+      }
+    ],
+    "settings": [
+      {
+        "key": "hiddenWorktreeSuffixes",
+        "title": "Hidden background worktree suffixes",
+        "description": "Comma-separated path suffixes (case-insensitive) for background worker worktrees grouped under 'Subagents (background)'. Leave empty to disable special grouping.",
+        "type": "string",
+        "default": ".orca/subagents"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ]
+}

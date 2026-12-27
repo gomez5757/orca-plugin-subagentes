@@ -1,0 +1,1374 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        font-family: var(--orca-font-sans, "Inter", system-ui, -apple-system, Segoe UI, sans-serif);
+        font-size: 13.5px;
+        line-height: 1.52;
+        color: var(--orca-foreground, #e8e9ec);
+        background: var(--orca-background, #0d0e11);
+        overflow: hidden;
+      }
+
+      ::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+      }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, 0.14);
+        border-radius: 999px;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: rgba(255, 255, 255, 0.26);
+      }
+
+      /* ── Header ── */
+      .nav { display:flex; align-items:center; gap:20px; padding:0 16px; border-bottom:1px solid var(--orca-border,#262626); flex-shrink:0; }
+      .tab { padding:12px 0 10px; margin-bottom:-1px; border:0; border-bottom:2px solid transparent; background:none; color:var(--orca-muted-foreground,#a0a0a0); font:inherit; font-size:14px; cursor:pointer; }
+      .tab:hover { color:var(--orca-foreground,#ececec); }
+      .tab.active { color:var(--orca-foreground,#ececec); font-weight:600; border-color:currentColor; }
+      #btn-search { margin-left:auto; display:flex; padding:7px; border:0; border-radius:6px; background:none; color:var(--orca-muted-foreground,#a0a0a0); cursor:pointer; }
+      #btn-search:hover, #btn-search.active { background:var(--orca-accent,rgba(127,127,127,.16)); color:var(--orca-foreground,#ececec); }
+      button:focus-visible, .row:focus-visible, summary:focus-visible { outline:2px solid var(--orca-ring,#74acff); outline-offset:-2px; }
+
+      /* ── State Icons ── */
+      .ico { width:16px; height:16px; flex-shrink:0; color:var(--orca-muted-foreground,#8a8a8a); }
+      .ico.working { color:#f5b942; animation:spin 1.6s linear infinite; }
+      .ico.waiting { color:#5b9bf8; }
+      .ico.done { color:#3fb963; }
+      .ico.failed { color:#f4655c; }
+      @keyframes spin { to { transform:rotate(360deg); } }
+      @media (prefers-reduced-motion:reduce) { .ico.working, .dot.working { animation:none; } }
+
+      /* ── Status Dots ─────────────────────────────────────────────────── */
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        flex-shrink: 0;
+        background: #6b7280;
+      }
+      .dot.working {
+        background: #f5b942;
+        box-shadow: 0 0 0 2.5px rgba(245, 185, 66, 0.24);
+        animation: pulse 1.5s ease-in-out infinite;
+      }
+      .dot.waiting {
+        background: #60a5fa;
+        box-shadow: 0 0 0 2.5px rgba(96, 165, 250, 0.24);
+      }
+      .dot.done {
+        background: #3fb950;
+      }
+      .dot.failed {
+        background: #ef4444;
+      }
+      .dot.stopped {
+        background: #71717a;
+      }
+      @keyframes pulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.35; }
+      }
+
+      /* ── Views Container ─────────────────────────────────────────────── */
+      .view {
+        flex: 1;
+        min-height: 0;
+        display: none;
+        flex-direction: column;
+      }
+      .view.active {
+        display: flex;
+      }
+
+      /* ── List ── */
+      #search-wrap { display:none; padding:10px 16px 0; }
+      #search-wrap.show { display:block; }
+      #search-input { width:100%; padding:7px 10px; border:1px solid var(--orca-border,#2b2b2b); border-radius:7px; background:transparent; color:inherit; font:inherit; outline:none; }
+      #search-input:focus { border-color:var(--orca-ring,#74acff); }
+      #chat-list { flex:1; min-height:0; overflow-y:auto; padding:16px 8px 20px; }
+      .headline { margin:0; padding:0 8px; font-size:18px; font-weight:600; line-height:1.3; }
+      .subline { margin:2px 0 16px; padding:0 8px; color:var(--orca-muted-foreground,#a0a0a0); }
+      .live-box { margin:0 0 16px; padding:4px 0; border-radius:8px; background:rgba(245,185,66,.09); }
+      .sec { display:flex; justify-content:space-between; gap:12px; margin:0; padding:0 8px 6px; font-size:13.5px; font-weight:600; }
+      .sec span, .grp > summary span { color:var(--orca-muted-foreground,#a0a0a0); font-weight:400; font-size:12.5px; white-space:nowrap; }
+      .row { display:grid; grid-template-columns:16px minmax(0,1fr) auto; gap:0 10px; align-items:center; padding:8px; border-radius:7px; cursor:pointer; }
+      .row:hover { background:var(--orca-accent,rgba(127,127,127,.14)); }
+      .row-title { font-size:13.5px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .row-time { color:var(--orca-muted-foreground,#a0a0a0); font-size:12.5px; white-space:nowrap; }
+      .row-note { grid-column:2 / -1; color:var(--orca-muted-foreground,#a0a0a0); font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .cmd-output { margin:0; padding:10px 12px; border:1px solid var(--orca-border,#2a2a2a); border-radius:8px; font-family:var(--orca-font-mono,ui-monospace,Consolas,Menlo,monospace); font-size:12.5px; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; }
+      .row-note.failed { color:#f4655c; }
+      .row .card-release { grid-column:2; justify-self:start; margin:5px 0 0; }
+      .more { margin:2px 0 0 26px; padding:6px 8px; border:0; border-radius:6px; background:none; color:var(--orca-muted-foreground,#a0a0a0); font:inherit; font-size:13px; cursor:pointer; }
+      .more:hover { color:var(--orca-foreground,#ececec); background:var(--orca-accent,rgba(127,127,127,.14)); }
+      .grp { border-top:1px solid var(--orca-border,#262626); padding:4px 0; }
+      .grp > summary { display:flex; justify-content:space-between; gap:12px; padding:8px; border-radius:7px; list-style:none; cursor:pointer; font-weight:600; font-size:13.5px; }
+      .grp > summary::-webkit-details-marker { display:none; }
+      .grp > summary:hover { background:var(--orca-accent,rgba(127,127,127,.14)); }
+      .grp > summary b { min-width:0; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .grp > summary b i { font-style:normal; font-weight:400; color:var(--orca-muted-foreground,#a0a0a0); margin-left:7px; }
+
+      /* ── Reader Mode (Full-Height Readable Chat) ─────────────────────── */
+      .reader-head { padding:10px 16px 10px 10px; border-bottom:1px solid var(--orca-border,#262626); flex-shrink:0; }
+      .reader-row1 { display:flex; align-items:center; gap:4px; }
+      .back-btn { display:flex; padding:6px; border:0; border-radius:6px; background:none; color:var(--orca-muted-foreground,#a0a0a0); cursor:pointer; flex-shrink:0; }
+      .back-btn:hover { background:var(--orca-accent,rgba(127,127,127,.16)); color:var(--orca-foreground,#ececec); }
+      #quick-switch { flex:1; min-width:0; padding:4px 2px; border:0; border-radius:6px; background:transparent; color:var(--orca-foreground,#ececec); font:inherit; font-size:15px; font-weight:600; cursor:pointer; outline:none; text-overflow:ellipsis; }
+      #quick-switch:focus-visible { outline:2px solid var(--orca-ring,#74acff); }
+      #quick-switch option { background:var(--orca-card,#161616); color:var(--orca-foreground,#ececec); font-size:13px; font-weight:400; }
+      .reader-row2 { display:flex; align-items:center; justify-content:space-between; gap:8px; padding-left:34px; }
+      .reader-meta { display:flex; align-items:center; gap:8px; min-width:0; font-size:12.5px; color:var(--orca-muted-foreground,#a0a0a0); }
+      .reader-meta-text { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .reader-actions { display:flex; align-items:center; gap:5px; flex-shrink:0; }
+      .mini-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 8px;
+        border: 1px solid var(--orca-border, #323540);
+        border-radius: 6px;
+        background: var(--orca-secondary, #1d2028);
+        color: var(--orca-muted-foreground, #c7cbd4);
+        font: inherit;
+        font-size: 11.5px;
+        cursor: pointer;
+      }
+      .mini-btn:hover {
+        color: var(--orca-foreground, #ffffff);
+        border-color: rgba(255, 255, 255, 0.25);
+      }
+      .mini-btn.active { color:var(--orca-foreground,#ececec); }
+      .mini-btn.danger {
+        color: #f87171;
+        border-color: rgba(239, 68, 68, 0.42);
+        background: rgba(239, 68, 68, 0.1);
+      }
+      .mini-btn.danger:hover {
+        background: rgba(239, 68, 68, 0.2);
+      }
+      .mini-btn.warn {
+        color: #fbbf24;
+        border-color: rgba(245, 185, 66, 0.45);
+        background: rgba(245, 185, 66, 0.12);
+      }
+      .mini-btn.warn:hover {
+        background: rgba(245, 185, 66, 0.22);
+      }
+      .card-release {
+        margin-left: auto;
+        padding: 1px 7px;
+        border-radius: 5px;
+        border: 1px solid rgba(245, 185, 66, 0.45);
+        background: rgba(245, 185, 66, 0.14);
+        color: #fbbf24;
+        font: inherit;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .card-release:hover {
+        background: rgba(245, 185, 66, 0.26);
+      }
+      .mini-btn:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+
+      /* ── Chat Stream ─────────────────────────────────────────────────── */
+      .stream-wrap {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      #stream {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 16px 16px 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+      #stream > * { flex-shrink:0; }
+      #scroll-bottom {
+        display: none;
+        position: absolute;
+        right: 14px;
+        bottom: 12px;
+        padding: 5px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--orca-border, #3a3e4a);
+        background: var(--orca-card, #1d2029);
+        color: var(--orca-foreground, #f1f3f5);
+        font: inherit;
+        font-size: 11.5px;
+        font-weight: 500;
+        cursor: pointer;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+      }
+      #scroll-bottom.show {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      /* Prompt */
+      .msg-user { padding:12px 14px; border-radius:10px; background:var(--orca-secondary,#1a1a1a); font-size:13.5px; }
+      .msg-user-head { margin-bottom:3px; font-size:12.5px; font-weight:600; color:var(--orca-muted-foreground,#a0a0a0); }
+      .msg-user-body code { font-family:var(--orca-font-mono,ui-monospace,Consolas,Menlo,monospace); font-size:12.5px; }
+      .msg-user-body {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .msg-user-body.clamped {
+        display: -webkit-box;
+        -webkit-line-clamp: 4;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .expand-link {
+        margin-top: 5px;
+        padding: 0;
+        border: none;
+        background: transparent;
+        color: #7aa2f7;
+        font: inherit;
+        font-size: 11.5px;
+        cursor: pointer;
+      }
+      .expand-link:hover {
+        text-decoration: underline;
+      }
+
+      /* Steps */
+      .steps-group > summary { list-style:none; display:flex; align-items:center; gap:8px; margin:0 -6px; padding:4px 6px; border-radius:6px; font-size:13px; font-weight:600; cursor:pointer; user-select:none; }
+      .steps-group > summary::-webkit-details-marker { display:none; }
+      .steps-group > summary:hover { background:var(--orca-accent,rgba(127,127,127,.14)); }
+      .chev { width:12px; height:12px; flex-shrink:0; color:var(--orca-muted-foreground,#a0a0a0); transition:transform .14s; }
+      .steps-group[open] > summary .chev { transform:rotate(90deg); }
+      .steps-body { padding-top:4px; }
+      .step { display:grid; grid-template-columns:14px minmax(0,1fr); gap:0 10px; width:calc(100% + 12px); margin:0 -6px; padding:5px 6px; border:0; border-radius:6px; background:none; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+      .step:hover { background:var(--orca-accent,rgba(127,127,127,.14)); }
+      .step .ico { width:14px; height:14px; margin-top:3px; }
+      .step .ico.done { color:var(--orca-muted-foreground,#7a7a7a); }
+      .step-text { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .step.raw .step-text { font-family:var(--orca-font-mono,ui-monospace,Consolas,Menlo,monospace); font-size:12.5px; line-height:20px; opacity:.85; }
+      .step.reason .step-text { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; white-space:pre-line; overflow-wrap:anywhere; color:var(--orca-muted-foreground,#a0a0a0); font-size:13px; }
+      .step.reason[aria-expanded=true] .step-text { display:block; }
+      .step-detail { margin:2px 0 8px 24px; max-height:260px; overflow:auto; color:var(--orca-muted-foreground,#b0b0b0); }
+      .older { margin:0 0 2px 18px; }
+
+      /* Assistant Message (Rich Markdown) */
+      .msg-assistant {
+        color: var(--orca-foreground, #eceef2);
+        font-size: 13.5px;
+        line-height: 1.58;
+        overflow-wrap: anywhere;
+      }
+      .msg-assistant > :first-child {
+        margin-top: 0;
+      }
+      .msg-assistant > :last-child {
+        margin-bottom: 0;
+      }
+      .msg-assistant p {
+        margin: 0 0 8px;
+      }
+      .msg-assistant h1,
+      .msg-assistant h2,
+      .msg-assistant h3,
+      .msg-assistant h4 {
+        margin: 12px 0 6px;
+        font-weight: 650;
+        line-height: 1.3;
+        color: var(--orca-foreground, #ffffff);
+      }
+      .msg-assistant h1 { font-size: 16px; }
+      .msg-assistant h2 { font-size: 14.5px; padding-bottom: 3px; border-bottom: 1px solid var(--orca-border, #252830); }
+      .msg-assistant h3 { font-size: 13.5px; }
+      .msg-assistant ul,
+      .msg-assistant ol {
+        margin: 4px 0 8px;
+        padding-left: 20px;
+      }
+      .msg-assistant li {
+        margin: 3px 0;
+      }
+      .msg-assistant blockquote {
+        margin: 8px 0;
+        padding: 4px 10px;
+        border-left: 3px solid var(--orca-border, #4b5563);
+        color: var(--orca-muted-foreground, #a1a7b4);
+        background: rgba(255, 255, 255, 0.025);
+        border-radius: 0 6px 6px 0;
+      }
+      .msg-assistant hr {
+        border: none;
+        border-top: 1px solid var(--orca-border, #282b33);
+        margin: 10px 0;
+      }
+      .msg-assistant code {
+        font-family: var(--orca-font-mono, ui-monospace, Consolas, Menlo, monospace);
+        font-size: 12px;
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: var(--orca-secondary, #20232b);
+        border: 1px solid rgba(255, 255, 255, 0.06);
+      }
+      .code-block {
+        margin: 8px 0;
+        border-radius: 8px;
+        border: 1px solid var(--orca-border, #2a2d36);
+        background: #0b0c10;
+        overflow: hidden;
+      }
+      .code-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 4px 9px;
+        background: rgba(255, 255, 255, 0.04);
+        border-bottom: 1px solid var(--orca-border, #23262e);
+        font-size: 11px;
+        color: var(--orca-muted-foreground, #8e94a0);
+      }
+      .copy-btn {
+        border: none;
+        background: transparent;
+        color: var(--orca-muted-foreground, #a1a7b4);
+        font: inherit;
+        font-size: 11px;
+        cursor: pointer;
+        padding: 1px 5px;
+        border-radius: 4px;
+      }
+      .copy-btn:hover {
+        background: rgba(255, 255, 255, 0.08);
+        color: #ffffff;
+      }
+      .code-block pre {
+        margin: 0;
+        padding: 9px 11px;
+        overflow-x: auto;
+        font-family: var(--orca-font-mono, ui-monospace, Consolas, Menlo, monospace);
+        font-size: 12px;
+        line-height: 1.45;
+      }
+      .code-block pre code {
+        padding: 0;
+        background: transparent;
+        border: none;
+      }
+      .table-wrap {
+        margin: 8px 0;
+        overflow-x: auto;
+        border: 1px solid var(--orca-border, #2a2d36);
+        border-radius: 7px;
+      }
+      table.md-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+      }
+      table.md-table th,
+      table.md-table td {
+        padding: 5px 8px;
+        border-bottom: 1px solid var(--orca-border, #23262e);
+        text-align: left;
+      }
+      table.md-table th {
+        background: rgba(255, 255, 255, 0.04);
+        font-weight: 600;
+      }
+      table.md-table tr:last-child td {
+        border-bottom: none;
+      }
+
+      .live-banner { display:flex; align-items:center; gap:8px; color:#f5b942; font-size:13px; }
+      .live-banner .ico { width:14px; height:14px; }
+
+      /* ── Reply Composer ──────────────────────────────────────────────── */
+      #feedback {
+        display: none;
+        padding: 5px 12px;
+        font-size: 12px;
+        color: #f87171;
+        background: rgba(239, 68, 68, 0.08);
+        border-top: 1px solid rgba(239, 68, 68, 0.25);
+      }
+      #reply-bar {
+        display: none;
+        gap: 6px;
+        align-items: flex-end;
+        padding: 8px 10px;
+        border-top: 1px solid var(--orca-border, #24262d);
+        background: var(--orca-card, #121419);
+        flex-shrink: 0;
+      }
+      #reply-input {
+        flex: 1;
+        min-width: 0;
+        padding: 7px 10px;
+        border: 1px solid var(--orca-border, #323540);
+        border-radius: 8px;
+        background: var(--orca-secondary, #1a1d24);
+        color: inherit;
+        font: inherit;
+        font-size: 13px;
+        resize: none;
+        min-height: 36px;
+        max-height: 110px;
+        outline: none;
+      }
+      #reply-input:focus {
+        border-color: var(--orca-ring, #4b6bfb);
+      }
+      #reply-send {
+        padding: 7px 13px;
+        border: none;
+        border-radius: 8px;
+        background: var(--orca-primary, #3b82f6);
+        color: var(--orca-primary-foreground, #ffffff);
+        font: inherit;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        height: 36px;
+      }
+      #reply-send:hover {
+        filter: brightness(1.08);
+      }
+      #reply-send:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+
+      .empty {
+        color: var(--orca-muted-foreground, #8a909d);
+        text-align: center;
+        padding: 28px 14px;
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+      <symbol id="i-working" viewBox="0 0 16 16"><path d="M8 2a6 6 0 1 1-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-waiting" viewBox="0 0 16 16"><path d="M2.5 3h11v8H8l-3 2.5V11H2.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+      <symbol id="i-done" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-failed" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-stopped" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor"/></symbol>
+    </defs></svg>
+    <div id="view-chats" class="view active">
+      <div id="mode-list" class="view active">
+        <div class="nav" id="scope">
+          <button class="tab active" data-scope="this" aria-pressed="true">This chat</button>
+          <button class="tab" data-scope="all" aria-pressed="false">All</button>
+          <button id="btn-search" title="Search" aria-label="Search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.8-4.8"/></svg></button>
+        </div>
+        <div id="search-wrap"><input id="search-input" type="search" placeholder="Search a subagent or command" /></div>
+        <div id="chat-list"><div class="empty">Loading subagents...</div></div>
+      </div>
+
+      <!-- Full-height Readable Chat -->
+      <div id="mode-reader" class="view">
+        <div class="reader-head">
+          <div class="reader-row1">
+            <button id="btn-back" class="back-btn" title="Back to list" aria-label="Back to list"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+            <select id="quick-switch" title="Switch to another subagent"></select>
+          </div>
+          <div class="reader-row2">
+            <div class="reader-meta">
+              <span id="reader-dot" class="dot"></span>
+              <span id="reader-meta-text" class="reader-meta-text"></span>
+            </div>
+            <div class="reader-actions">
+              <button id="btn-steps" class="mini-btn active" title="Show or hide steps">Hide steps</button>
+              <button id="btn-release" class="mini-btn warn" style="display:none" title="Release terminal for this finished worker">Release</button>
+              <button id="btn-stop" class="mini-btn danger" style="display:none">Stop</button>
+              <button id="btn-tab" class="mini-btn" style="display:none" title="Open this tab in Orca">↗</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="stream-wrap">
+          <div id="stream"></div>
+          <button id="scroll-bottom">↓ Jump to bottom</button>
+        </div>
+
+        <div id="feedback"></div>
+        <div id="reply-bar">
+          <textarea id="reply-input" rows="1" placeholder="Send instruction to worker..."></textarea>
+          <button id="reply-send">Send</button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      'use strict'
+      var modeListEl = document.getElementById('mode-list')
+      var modeReaderEl = document.getElementById('mode-reader')
+
+      var searchInputEl = document.getElementById('search-input')
+      var scopeEl = document.getElementById('scope')
+      var btnSearchEl = document.getElementById('btn-search')
+      var searchWrapEl = document.getElementById('search-wrap')
+      var chatListEl = document.getElementById('chat-list')
+
+      var btnBackEl = document.getElementById('btn-back')
+      var quickSwitchEl = document.getElementById('quick-switch')
+      var readerDotEl = document.getElementById('reader-dot')
+      var readerMetaTextEl = document.getElementById('reader-meta-text')
+      var btnStepsEl = document.getElementById('btn-steps')
+      var btnReleaseEl = document.getElementById('btn-release')
+      var btnStopEl = document.getElementById('btn-stop')
+      var btnTabEl = document.getElementById('btn-tab')
+      var streamEl = document.getElementById('stream')
+      var scrollBottomEl = document.getElementById('scroll-bottom')
+      var feedbackEl = document.getElementById('feedback')
+      var replyBarEl = document.getElementById('reply-bar')
+      var replyInputEl = document.getElementById('reply-input')
+      var replySendEl = document.getElementById('reply-send')
+
+      var lastSig = ''
+      var currentSnap = null
+      var scope = 'this' // 'this' | 'all'
+      var openGroups = Object.create(null)
+      var fullLists = Object.create(null)
+      var lastListKey = ''
+      var lastChatId = null
+      var searchQuery = ''
+      var showSteps = true
+      var follow = true
+      var lastRenderedChatKey = ''
+      var openStepIds = Object.create(null)
+      var expandedPromptIds = Object.create(null)
+
+      streamEl.addEventListener('scroll', function () {
+        var atBottom = streamEl.scrollTop + streamEl.clientHeight >= streamEl.scrollHeight - 36
+        follow = atBottom
+        scrollBottomEl.classList.toggle('show', !atBottom && streamEl.scrollHeight > streamEl.clientHeight + 80)
+      })
+      scrollBottomEl.addEventListener('click', function () {
+        follow = true
+        streamEl.scrollTop = streamEl.scrollHeight
+        scrollBottomEl.classList.remove('show')
+      })
+
+      function esc(text) {
+        return String(text || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+      }
+
+      function formatRelTime(ts) {
+        if (!ts) return ''
+        var diff = Math.max(0, Math.floor((Date.now() - ts) / 1000))
+        if (diff < 45) return 'now'
+        if (diff < 3600) return Math.floor(diff / 60) + 'm ago'
+        if (diff < 86400) return Math.floor(diff / 3600) + 'h ago'
+        return Math.floor(diff / 86400) + 'd ago'
+      }
+
+      function stateLabel(st) {
+        if (st === 'working') return 'working'
+        if (st === 'waiting') return 'waiting'
+        if (st === 'failed') return 'failed'
+        if (st === 'stopped') return 'stopped'
+        return 'done'
+      }
+
+      function providerMeta(agent) {
+        var a = String(agent || '').toLowerCase()
+        if (a.indexOf('antigravity') >= 0 || a === 'agy' || a.indexOf('gemini') >= 0) {
+          return { label: 'AGY', cls: 'agy' }
+        }
+        if (a.indexOf('codex') >= 0 || a.indexOf('openai') >= 0) {
+          return { label: 'Codex', cls: 'codex' }
+        }
+        if (a.indexOf('claude') >= 0) {
+          return { label: 'Claude', cls: 'claude' }
+        }
+        return { label: agent || 'agent', cls: '' }
+      }
+
+      function shortModel(model) {
+        return String(model || '')
+          .replace(/^models\//i, '')
+          .slice(0, 26)
+      }
+
+      function inlineMd(s) {
+        return esc(s)
+          .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+          .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+          .replace(/\*([^*\n]+)\*/g, '<em>$1</em>')
+          .replace(/~~([^~\n]+)~~/g, '<del>$1</del>')
+          .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer" style="color:#7aa2f7">$1</a>')
+      }
+
+      function renderMarkdown(raw) {
+        var text = String(raw || '').replace(/\r\n?/g, '\n')
+        var segments = text.split(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g)
+        var html = ''
+
+        for (var s = 0; s < segments.length; s++) {
+          if (s % 3 === 2) {
+            var lang = (segments[s - 1] || 'code').trim()
+            var codeBody = segments[s]
+            html +=
+              '<div class="code-block">' +
+              '<div class="code-head"><span>' +
+              esc(lang) +
+              '</span><button type="button" class="copy-btn" data-copy="' +
+              encodeURIComponent(codeBody) +
+              '">Copy</button></div>' +
+              '<pre><code>' +
+              esc(codeBody) +
+              '</code></pre></div>'
+            continue
+          }
+          if (s % 3 === 1) continue
+
+          var lines = segments[s].split('\n')
+          var i = 0
+          while (i < lines.length) {
+            var line = lines[i]
+            if (!line.trim()) {
+              i++
+              continue
+            }
+            // Heading
+            var hm = line.match(/^(#{1,4})\s+(.+)$/)
+            if (hm) {
+              var lvl = hm[1].length
+              html += '<h' + lvl + '>' + inlineMd(hm[2]) + '</h' + lvl + '>'
+              i++
+              continue
+            }
+            // Horizontal rule
+            if (/^\s*([-*_])\1{2,}\s*$/.test(line)) {
+              html += '<hr />'
+              i++
+              continue
+            }
+            // Markdown table
+            if (line.indexOf('|') >= 0 && i + 1 < lines.length && /^\s*\|?\s*[:\-]+[\s|\-:]+\s*$/.test(lines[i + 1])) {
+              var headers = line.trim().replace(/^\||\|$/g, '').split('|')
+              html += '<div class="table-wrap"><table class="md-table"><thead><tr>'
+              for (var h = 0; h < headers.length; h++) {
+                html += '<th>' + inlineMd(headers[h].trim()) + '</th>'
+              }
+              html += '</tr></thead><tbody>'
+              i += 2
+              while (i < lines.length && lines[i].indexOf('|') >= 0 && lines[i].trim()) {
+                var cells = lines[i].trim().replace(/^\||\|$/g, '').split('|')
+                html += '<tr>'
+                for (var c = 0; c < cells.length; c++) {
+                  html += '<td>' + inlineMd(cells[c].trim()) + '</td>'
+                }
+                html += '</tr>'
+                i++
+              }
+              html += '</tbody></table></div>'
+              continue
+            }
+            // Blockquote
+            if (/^\s*>\s?/.test(line)) {
+              var qLines = []
+              while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+                qLines.push(lines[i].replace(/^\s*>\s?/, ''))
+                i++
+              }
+              html += '<blockquote>' + qLines.map(inlineMd).join('<br />') + '</blockquote>'
+              continue
+            }
+            // Unordered list
+            if (/^\s*[-*•]\s+/.test(line)) {
+              html += '<ul>'
+              while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+                html += '<li>' + inlineMd(lines[i].replace(/^\s*[-*•]\s+/, '')) + '</li>'
+                i++
+              }
+              html += '</ul>'
+              continue
+            }
+            // Ordered list
+            if (/^\s*\d+[.)]\s+/.test(line)) {
+              html += '<ol>'
+              while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+                html += '<li>' + inlineMd(lines[i].replace(/^\s*\d+[.)]\s+/, '')) + '</li>'
+                i++
+              }
+              html += '</ol>'
+              continue
+            }
+            // Paragraph
+            var pLines = []
+            while (
+              i < lines.length &&
+              lines[i].trim() &&
+              !/^(#{1,4})\s+/.test(lines[i]) &&
+              !/^\s*([-*_])\1{2,}\s*$/.test(lines[i]) &&
+              !/^\s*>\s?/.test(lines[i]) &&
+              !/^\s*[-*•]\s+/.test(lines[i]) &&
+              !/^\s*\d+[.)]\s+/.test(lines[i])
+            ) {
+              pLines.push(lines[i])
+              i++
+            }
+            html += '<p>' + pLines.map(inlineMd).join('<br />') + '</p>'
+          }
+        }
+        return html
+      }
+
+      streamEl.addEventListener('click', function (ev) {
+        var btn = ev.target.closest && ev.target.closest('.copy-btn')
+        if (!btn) return
+        var raw = decodeURIComponent(btn.getAttribute('data-copy') || '')
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(raw).then(function () {
+            btn.textContent = 'Copied'
+            setTimeout(function () {
+              btn.textContent = 'Copy'
+            }, 1300)
+          })
+        }
+      })
+
+      function openChat(id) {
+        modeListEl.classList.remove('active')
+        modeReaderEl.classList.add('active')
+        follow = true
+        orca.plugin.request('select', { id: id }).catch(function () {})
+      }
+
+      function closeReader() {
+        modeReaderEl.classList.remove('active')
+        modeListEl.classList.add('active')
+        orca.plugin.request('select', { id: null }).catch(function () {})
+      }
+      btnBackEl.addEventListener('click', closeReader)
+
+      scopeEl.addEventListener('click', function (ev) {
+        var btn = ev.target.closest('[data-scope]')
+        if (!btn) return
+        scope = btn.getAttribute('data-scope')
+        scopeEl.querySelectorAll('[data-scope]').forEach(function (b) {
+          b.classList.toggle('active', b === btn)
+          b.setAttribute('aria-pressed', String(b === btn))
+        })
+        chatListEl.scrollTop = 0
+        if (currentSnap) renderList(currentSnap)
+      })
+
+      function toggleSearch(show) {
+        searchWrapEl.classList.toggle('show', show)
+        btnSearchEl.classList.toggle('active', show)
+        if (show) return searchInputEl.focus()
+        searchInputEl.value = ''
+        searchQuery = ''
+        if (currentSnap) renderList(currentSnap)
+      }
+      btnSearchEl.addEventListener('click', function () {
+        toggleSearch(!searchWrapEl.classList.contains('show'))
+      })
+      searchInputEl.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape') toggleSearch(false)
+      })
+
+      searchInputEl.addEventListener('input', function () {
+        searchQuery = searchInputEl.value.trim().toLowerCase()
+        if (currentSnap) renderList(currentSnap)
+      })
+
+      quickSwitchEl.addEventListener('change', function () {
+        var id = quickSwitchEl.value
+        if (id) openChat(id)
+      })
+
+      btnStepsEl.addEventListener('click', function () {
+        showSteps = !showSteps
+        btnStepsEl.textContent = showSteps ? 'Hide steps' : 'Show steps'
+        lastRenderedChatKey = ''
+        if (currentSnap) renderReader(currentSnap)
+      })
+
+      function showFeedback(msg) {
+        if (!msg) {
+          feedbackEl.style.display = 'none'
+          feedbackEl.textContent = ''
+          return
+        }
+        feedbackEl.textContent = msg
+        feedbackEl.style.display = 'block'
+        setTimeout(function () {
+          feedbackEl.style.display = 'none'
+        }, 4500)
+      }
+
+      btnStopEl.addEventListener('click', function () {
+        var sel = currentSnap && currentSnap.selected
+        if (!sel || !sel.dispatchId) return
+        btnStopEl.disabled = true
+        orca.plugin
+          .request('stop', { dispatchId: sel.dispatchId })
+          .then(function (r) {
+            if (!r || !r.ok) showFeedback((r && r.error) || 'Could not stop worker.')
+          })
+          .catch(function (e) {
+            showFeedback(String(e))
+          })
+          .finally(function () {
+            btnStopEl.disabled = false
+          })
+      })
+
+      btnReleaseEl.addEventListener('click', function () {
+        var sel = currentSnap && currentSnap.selected
+        if (!sel || !sel.dispatchId) return
+        btnReleaseEl.disabled = true
+        orca.plugin
+          .request('release', { dispatchId: sel.dispatchId })
+          .then(function (r) {
+            if (!r || !r.ok) showFeedback((r && r.error) || 'Could not release worker.')
+          })
+          .catch(function (e) {
+            showFeedback(String(e))
+          })
+          .finally(function () {
+            btnReleaseEl.disabled = false
+          })
+      })
+
+      btnTabEl.addEventListener('click', function () {
+        var sel = currentSnap && currentSnap.selected
+        if (!sel || !sel.sessionId) return
+        orca.plugin.request('openTab', { sessionId: sel.sessionId }).catch(function () {})
+      })
+
+      function sendReply() {
+        var sel = currentSnap && currentSnap.selected
+        var text = replyInputEl.value.trim()
+        if (!sel || !sel.dispatchId || !text) return
+        replySendEl.disabled = true
+        replyInputEl.disabled = true
+        orca.plugin
+          .request('send', { dispatchId: sel.dispatchId, text: text })
+          .then(function (r) {
+            if (r && r.ok) {
+              replyInputEl.value = ''
+              replyInputEl.style.height = '36px'
+              showFeedback('')
+            } else {
+              showFeedback((r && r.error) || 'Could not send message.')
+            }
+          })
+          .catch(function (e) {
+            showFeedback(String(e))
+          })
+          .finally(function () {
+            replySendEl.disabled = false
+            replyInputEl.disabled = false
+            replyInputEl.focus()
+          })
+      }
+      replySendEl.addEventListener('click', sendReply)
+      replyInputEl.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' && !ev.shiftKey) {
+          ev.preventDefault()
+          sendReply()
+        }
+      })
+      replyInputEl.addEventListener('input', function () {
+        replyInputEl.style.height = '36px'
+        replyInputEl.style.height = Math.min(110, replyInputEl.scrollHeight) + 'px'
+      })
+
+      function isLive(it) {
+        return it.state === 'working' || it.state === 'waiting'
+      }
+
+      function plural(n, one, many) {
+        return n + ' ' + (n === 1 ? one : many)
+      }
+
+      // Reader fetches up to the latest 25 subagents per chat.
+      function countText(n, one, many) {
+        return n >= 25 ? 'latest ' + n : plural(n, one, many)
+      }
+
+      function plainLine(text) {
+        return String(text || '').replace(/[*`#|]+/g, '').replace(/\s+/g, ' ').trim()
+      }
+
+      function chatName(title) {
+        return /^\d+$/.test(title || '') ? 'Chat ' + title : title
+      }
+
+      function inScope(it) {
+        if (scope === 'all') return it.kind !== 'command' || isLive(it)
+        return it.fromActiveChat
+      }
+
+      function matchesSearch(it) {
+        if (!searchQuery) return true
+        return [it.title, it.parentTitle, it.parentWorkspaceName, it.lastMessage]
+          .join(' ')
+          .toLowerCase()
+          .includes(searchQuery)
+      }
+
+      function el(tag, cls, text) {
+        var node = document.createElement(tag)
+        if (cls) node.className = cls
+        if (text) node.textContent = text
+        return node
+      }
+
+      function makeRow(it) {
+        var row = el('div', 'row')
+        row.setAttribute('role', 'button')
+        row.tabIndex = 0
+        row.dataset.id = it.id
+        row.title = it.title || ''
+        var st = it.state || 'done'
+        row.innerHTML =
+          '<svg class="ico ' + esc(st) + '" role="img" aria-label="' + esc(stateLabel(st)) + '"><use href="#i-' + esc(st) + '"/></svg>'
+        row.appendChild(el('span', 'row-title', it.title || 'Untitled'))
+        row.appendChild(el('span', 'row-time', formatRelTime(it.updatedAt)))
+
+        var note = plainLine(it.lastMessage)
+        if (st === 'failed') note = 'Failed' + (note ? ': ' + note : '')
+        if (st === 'stopped') note = 'Stopped before finishing'
+        if (st === 'waiting') note = 'Waiting for reply'
+        if (it.kind === 'command') note = 'Command' + (note ? ' · ' + note : '')
+        if (note) row.appendChild(el('span', 'row-note ' + st, note))
+
+        if (it.canRelease && it.dispatchId) {
+          var rel = el('button', 'card-release', 'Release')
+          rel.type = 'button'
+          rel.title = 'Finished, but still open. Click to release.'
+          rel.addEventListener('click', function (ev) {
+            ev.stopPropagation()
+            rel.disabled = true
+            rel.textContent = 'Releasing...'
+            orca.plugin
+              .request('release', { dispatchId: it.dispatchId })
+              .then(function (r) {
+                if (!r || !r.ok) throw new Error((r && r.error) || '')
+              })
+              .catch(function (e) {
+                rel.disabled = false
+                rel.textContent = 'Failed. Retry'
+                rel.title = String((e && e.message) || e)
+              })
+          })
+          row.appendChild(rel)
+        }
+        row.addEventListener('click', function () {
+          openChat(it.id)
+        })
+        row.addEventListener('keydown', function (ev) {
+          if (ev.target === row && (ev.key === 'Enter' || ev.key === ' ')) {
+            ev.preventDefault()
+            openChat(it.id)
+          }
+        })
+        return row
+      }
+
+      function appendRows(container, arr, key, max) {
+        var shown = fullLists[key] || searchQuery ? arr : arr.slice(0, max)
+        shown.forEach(function (it) {
+          container.appendChild(makeRow(it))
+        })
+        if (shown.length < arr.length) {
+          var more = el('button', 'more', 'Show ' + (arr.length - shown.length) + ' more')
+          more.addEventListener('click', function () {
+            fullLists[key] = true
+            renderList(currentSnap)
+          })
+          container.appendChild(more)
+        }
+      }
+
+      function renderList(snap) {
+        var mine = (snap.items || []).filter(inScope)
+        var items = mine.filter(matchesSearch)
+        var key = JSON.stringify([scope, searchQuery, snap.activeSessionId, items, fullLists, Math.floor(Date.now() / 60000)])
+        if (key === lastListKey) return
+        lastListKey = key
+
+        var top = chatListEl.scrollTop
+        var focusId = chatListEl.contains(document.activeElement) ? document.activeElement.dataset.id : null
+        chatListEl.textContent = ''
+
+        var live = mine.filter(isLive)
+        var commands = live.filter(function (i) {
+          return i.kind === 'command'
+        }).length
+        var working = live.filter(function (i) {
+          return i.state === 'working' && i.kind !== 'command'
+        }).length
+        var waiting = live.length - working - commands
+        var parts = []
+        if (working) parts.push(plural(working, 'subagent running', 'subagents running'))
+        if (commands) parts.push(plural(commands, 'command running', 'commands running'))
+        if (waiting) parts.push(plural(waiting, 'waiting', 'waiting'))
+        chatListEl.appendChild(el('p', 'headline', parts.join(', ') || 'Nothing running'))
+        var sub = 'Across all open chats'
+        if (scope === 'this') {
+          sub = !snap.activeSessionId
+            ? 'Open a chat to see its subagents'
+            : mine.length
+              ? 'In ' + (chatName(snap.activeTitle) || 'this chat')
+              : (chatName(snap.activeTitle) || 'This chat') + ' has not launched any subagents or commands'
+        }
+        chatListEl.appendChild(el('p', 'subline', sub))
+
+        if (searchQuery && !items.length) {
+          chatListEl.appendChild(el('div', 'empty', 'Nothing matches "' + searchQuery + '".'))
+        } else if (scope === 'this') {
+          renderThis(items)
+        } else {
+          renderAll(items)
+        }
+        chatListEl.scrollTop = top
+        if (focusId) {
+          chatListEl.querySelectorAll('.row').forEach(function (r) {
+            if (r.dataset.id === focusId) r.focus({ preventScroll: true })
+          })
+        }
+      }
+
+      function renderThis(items) {
+        var live = items.filter(isLive)
+        var rest = items.filter(function (i) {
+          return !isLive(i) && i.kind !== 'command'
+        })
+        var oldCommands = items.filter(function (i) {
+          return !isLive(i) && i.kind === 'command'
+        })
+        if (live.length) {
+          var box = el('div', 'live-box')
+          live.forEach(function (it) {
+            box.appendChild(makeRow(it))
+          })
+          chatListEl.appendChild(box)
+        }
+        if (rest.length) {
+          var head = el('p', 'sec', 'Finished')
+          head.appendChild(el('span', '', countText(rest.length, 'subagent', 'subagents')))
+          chatListEl.appendChild(head)
+          appendRows(chatListEl, rest, 'this', 10)
+        }
+        if (oldCommands.length) {
+          chatListEl.appendChild(el('p', 'sec', 'Finished commands'))
+          appendRows(chatListEl, oldCommands, 'commands', 5)
+        }
+      }
+
+      function renderAll(items) {
+        var groups = new Map()
+        items.forEach(function (it) {
+          var k = it.parentSessionId || 'detached'
+          if (!groups.has(k)) groups.set(k, [])
+          groups.get(k).push(it)
+        })
+        groups.forEach(function (arr, k) {
+          var live = arr.filter(isLive).length
+          var det = el('details', 'grp')
+          det.open = searchQuery ? true : k in openGroups ? openGroups[k] : live > 0
+          var sum = el('summary')
+          var name = el('b', '', chatName(arr[0].parentTitle) || 'No parent chat')
+          if (arr[0].parentWorkspaceName) name.appendChild(el('i', '', arr[0].parentWorkspaceName))
+          sum.appendChild(name)
+          sum.appendChild(el('span', '', live ? live + ' running' : countText(arr.length, 'finished', 'finished')))
+          sum.addEventListener('click', function () {
+            openGroups[k] = !det.open
+          })
+          det.appendChild(sum)
+          appendRows(det, arr, k, 5)
+          chatListEl.appendChild(det)
+        })
+      }
+
+      function modelName(model) {
+        var m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)/.exec(model)
+        return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1) + ' ' + m[2] + (m[3] ? '.' + m[3] : '') : shortModel(model)
+      }
+
+      function icon(state) {
+        return '<svg class="ico ' + state + '" aria-hidden="true"><use href="#i-' + state + '"/></svg>'
+      }
+
+      function makeStep(it) {
+        var frag = document.createDocumentFragment()
+        var reason = it.type === 'reasoning'
+        var btn = el('button', 'step' + (reason ? ' reason' : it.raw ? ' raw' : ''))
+        btn.type = 'button'
+        btn.innerHTML = reason ? '<span></span>' : icon(it.state === 'running' ? 'working' : it.state || 'done')
+        btn.appendChild(el('span', 'step-text', reason ? it.text.replace(/\n{2,}/g, '\n').replace(/\*\*/g, '') : it.text))
+        var detail = it.detail ? el('pre', 'cmd-output step-detail', it.detail) : null
+        function paint() {
+          btn.setAttribute('aria-expanded', String(!!openStepIds[it.id]))
+          if (detail) detail.hidden = !openStepIds[it.id]
+        }
+        btn.addEventListener('click', function () {
+          openStepIds[it.id] = !openStepIds[it.id]
+          paint()
+        })
+        paint()
+        frag.appendChild(btn)
+        if (detail) frag.appendChild(detail)
+        return frag
+      }
+
+      function renderReader(snap) {
+        var sel = snap.selected
+        if (!sel) {
+          modeReaderEl.classList.remove('active')
+          modeListEl.classList.add('active')
+          return
+        }
+
+        modeListEl.classList.remove('active')
+        modeReaderEl.classList.add('active')
+
+        // Update quick switcher
+        var items = (snap.items || []).filter(function (it) {
+          return inScope(it) || it.id === sel.id
+        })
+        quickSwitchEl.textContent = ''
+        items.forEach(function (it) {
+          var opt = document.createElement('option')
+          opt.value = it.id
+          opt.textContent = it.title
+          if (it.id === sel.id) opt.selected = true
+          quickSwitchEl.appendChild(opt)
+        })
+
+        readerDotEl.className = 'dot ' + (sel.state || 'done')
+        var state = stateLabel(sel.state)
+        var metaParts = [state.charAt(0).toUpperCase() + state.slice(1)]
+        if (sel.model) metaParts.push(modelName(sel.model))
+        else metaParts.push(sel.kind === 'command' ? 'Command' : providerMeta(sel.agent).label)
+        if (sel.parentTitle) metaParts.push('from ' + chatName(sel.parentTitle))
+        else if (sel.workspaceName && !sel.isHiddenWorkspace) metaParts.push(sel.workspaceName)
+        readerMetaTextEl.textContent = metaParts.join(' · ')
+
+        btnStepsEl.style.display = (snap.blocks || []).some(function (b) {
+          return b.type === 'reasoning' || b.type === 'action'
+        })
+          ? 'inline-flex'
+          : 'none'
+        btnReleaseEl.style.display = sel.canRelease ? 'inline-flex' : 'none'
+        btnStopEl.style.display = sel.canStop ? 'inline-flex' : 'none'
+        btnTabEl.style.display = sel.sessionId ? 'inline-flex' : 'none'
+        replyBarEl.style.display = sel.canReply ? 'flex' : 'none'
+
+        // Avoid clearing DOM / text selection if nothing changed in this chat's blocks
+        var blocks = snap.blocks || []
+        var renderKey =
+          sel.id +
+          '|' +
+          sel.state +
+          '|' +
+          (showSteps ? '1' : '0') +
+          '|' +
+          blocks
+            .map(function (b) {
+              return b.id + ':' + (b.text || '').length + ':' + (b.live ? 1 : 0) + (b.state || '')
+            })
+            .join(',')
+        if (renderKey === lastRenderedChatKey) return
+        var sameChat = lastRenderedChatKey.split('|')[0] === sel.id
+        lastRenderedChatKey = renderKey
+
+        var keepTop = sameChat ? streamEl.scrollTop : 0
+        streamEl.textContent = ''
+
+        // Group consecutive reasoning/action blocks into collapsible steps
+        var groups = []
+        for (var i = 0; i < blocks.length; i++) {
+          var b = blocks[i]
+          if (b.type === 'reasoning' || b.type === 'action') {
+            if (!showSteps) continue
+            var prev = groups[groups.length - 1]
+            if (prev && prev.type === 'steps') {
+              prev.items.push(b)
+              if (b.live) prev.live = true
+            } else {
+              groups.push({ type: 'steps', id: 'st:' + b.id, items: [b], live: !!b.live })
+            }
+          } else {
+            groups.push(b)
+          }
+        }
+
+        if (!groups.length) {
+          var empty = document.createElement('div')
+          empty.className = 'empty'
+          empty.textContent =
+            sel.state === 'working' ? 'Starting reply...' : 'No visible messages from this subagent yet.'
+          streamEl.appendChild(empty)
+          return
+        }
+
+        groups.forEach(function (g) {
+          if (g.type === 'prompt') {
+            var box = document.createElement('div')
+            box.className = 'msg-user'
+
+            var head = document.createElement('div')
+            head.className = 'msg-user-head'
+            head.textContent = sel.kind === 'chat' ? 'You' : sel.kind === 'command' ? 'Command' : 'Task'
+            box.appendChild(head)
+
+            var body = document.createElement('div')
+            body.className = 'msg-user-body'
+            var isLong = g.text.length > 360 || g.text.split('\n').length > 6
+            var isExpanded = !!expandedPromptIds[g.id]
+            if (isLong && !isExpanded) body.classList.add('clamped')
+            if (sel.kind === 'command') body.textContent = g.text
+            else body.innerHTML = inlineMd(g.text)
+            box.appendChild(body)
+
+            if (isLong) {
+              var exp = document.createElement('button')
+              exp.className = 'expand-link'
+              exp.textContent = isExpanded ? 'Collapse' : 'Show full'
+              exp.addEventListener('click', function () {
+                expandedPromptIds[g.id] = !expandedPromptIds[g.id]
+                body.classList.toggle('clamped', !expandedPromptIds[g.id])
+                exp.textContent = expandedPromptIds[g.id] ? 'Collapse' : 'Show full'
+              })
+              box.appendChild(exp)
+            }
+            streamEl.appendChild(box)
+          } else if (g.type === 'steps') {
+            var isLast = g === groups[groups.length - 1] && sel.state === 'working'
+            var det = el('details', 'steps-group')
+            det.open = g.id in openStepIds ? openStepIds[g.id] : isLast
+            var nActions = g.items.filter(function (it) {
+              return it.type === 'action'
+            }).length
+            var nFailed = g.items.filter(function (it) {
+              return it.state === 'failed'
+            }).length
+            var label = nActions ? plural(nActions, 'step', 'steps') : 'Reasoning'
+            if (nFailed) label += ', ' + nFailed + ' failed'
+            var sum = el('summary')
+            sum.innerHTML =
+              '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>'
+            sum.appendChild(el('span', '', label))
+            sum.addEventListener('click', function () {
+              openStepIds[g.id] = !det.open
+            })
+            det.appendChild(sum)
+
+            var sbody = el('div', 'steps-body')
+            var hiddenCount = fullLists[g.id] || g.items.length <= 14 ? 0 : g.items.length - 12
+            if (hiddenCount) {
+              var older = el('button', 'more older', 'Show ' + hiddenCount + ' earlier')
+              older.addEventListener('click', function () {
+                fullLists[g.id] = true
+                var frag = document.createDocumentFragment()
+                g.items.slice(0, hiddenCount).forEach(function (it) {
+                  frag.appendChild(makeStep(it))
+                })
+                older.replaceWith(frag)
+              })
+              sbody.appendChild(older)
+            }
+            g.items.slice(hiddenCount).forEach(function (it) {
+              sbody.appendChild(makeStep(it))
+            })
+            det.appendChild(sbody)
+            streamEl.appendChild(det)
+          } else if (g.type === 'output') {
+            streamEl.appendChild(el('pre', 'cmd-output', g.text))
+          } else {
+            var aBox = document.createElement('div')
+            aBox.className = 'msg-assistant'
+            aBox.innerHTML = renderMarkdown(g.text)
+            streamEl.appendChild(aBox)
+          }
+        })
+
+        if (sel.state === 'working') {
+          var liveEl = document.createElement('div')
+          liveEl.className = 'live-banner'
+          liveEl.innerHTML = icon('working') + '<span>' + (sel.kind === 'command' ? 'Running' : 'Working') + '</span>'
+          streamEl.appendChild(liveEl)
+        }
+
+        if (follow) {
+          streamEl.scrollTop = streamEl.scrollHeight
+        } else {
+          streamEl.scrollTop = keepTop
+        }
+      }
+
+      function render(snap) {
+        // When switching chats, return to the subagent list of the newly active chat.
+        var changed =
+          currentSnap && snap.activeSessionId && lastChatId && snap.activeSessionId !== lastChatId && scope === 'this'
+        if (snap.activeSessionId) lastChatId = snap.activeSessionId
+        currentSnap = snap
+        lastSig = snap.sig || ''
+        if (changed && snap.selected && !snap.selected.fromActiveChat) {
+          snap.selected = null
+          closeReader()
+        }
+
+        renderList(snap)
+        if (snap.selected) {
+          renderReader(snap)
+        } else {
+          modeReaderEl.classList.remove('active')
+          modeListEl.classList.add('active')
+        }
+      }
+
+      function loop() {
+        orca.plugin
+          .request('wait', { sig: lastSig }, { timeoutMs: 30000 })
+          .then(
+            function (snap) {
+              render(snap)
+              setTimeout(loop, 80)
+            },
+            function () {
+              setTimeout(loop, 1500)
+            },
+          )
+      }
+      loop()
+    </script>
+  </body>
+</html>
