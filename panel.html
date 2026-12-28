@@ -1401,17 +1401,17 @@
       }
 
       function loop() {
+        if (document.hidden) {
+          document.addEventListener('visibilitychange', loop, { once: true })
+          return
+        }
         orca.plugin
           .request('wait', { sig: lastSig, locales: browserLocales() }, { timeoutMs: 30000 })
-          .then(
-            function (snap) {
-              render(snap)
-              setTimeout(loop, 80)
-            },
-            function () {
-              setTimeout(loop, 1500)
-            },
-          )
+          .then(function (snap) {
+            render(snap)
+            setTimeout(loop, 80)
+          })
+          .catch(function () { setTimeout(loop, 1500) })
       }
       loop()
     </script>

@@ -579,6 +579,12 @@ function readNativeSubagentsForSessions(parentSessionIds) {
 }
 
 // The prompt lives in the parent's launch call, not in the subagent's own rows.
+function remember(map, key, value, limit) {
+  map.delete(key)
+  map.set(key, value)
+  while (map.size > limit) map.delete(map.keys().next().value)
+}
+
 const promptCache = new Map() // item id -> prompt text
 function readNativeSubagentPrompt(item) {
   const cached = promptCache.get(item.id)
@@ -606,7 +612,7 @@ function readNativeSubagentPrompt(item) {
       const call = exact ?? (sameName.length === 1 ? sameName[0] : null)
       return String(call?.input?.prompt ?? call?.input?.Prompt ?? '').trim()
     }) || ''
-  if (prompt) promptCache.set(item.id, prompt)
+  if (prompt) remember(promptCache, item.id, prompt, 200)
   return prompt
 }
 
@@ -657,6 +663,13 @@ function readNativeSubagentBlocks(parentSessionId, subagentId, summaryItem) {
 }
 
 // Extract Antigravity invoke_subagent tool calls from parent session history.
+export function sameRun(native, history) {
+  if (native.run && history.subagentId) return native.run === history.subagentId
+  if (native.subagentId && native.subagentId === history.subagentId) return true
+  return Boolean(native.title && native.title === history.title &&
+    native.startedAt && history.updatedAt && Math.abs(native.startedAt - history.updatedAt) < 120000)
+}
+
 function extractAgySubagentsFromHistory(parentSessionId, items) {
   if (!parentSessionId || !Array.isArray(items)) return []
   const byCallId = new Map()
@@ -734,7 +747,7 @@ function readCommandLaunch(sessionId, toolUseId) {
     const body = JSON.parse(row.payload_json)?.body ?? {}
     const outputFile = /Output is being written to: (.+?\.output)/.exec(String(body.output?.head ?? ''))?.[1] || ''
     const launch = { command: String(body.input?.command ?? ''), outputFile }
-    if (outputFile) commandLaunchCache.set(toolUseId, launch)
+    if (outputFile) remember(commandLaunchCache, toolUseId, launch, 200)
     return launch
   } catch {
     return null
@@ -920,7 +933,7 @@ export default async function activate(orca) {
     } catch {
       tasks = cached?.tasks ?? []
     }
-    rosterCache.set(sessionId, { at: Date.now(), tasks })
+    remember(rosterCache, sessionId, { at: Date.now(), tasks }, 80)
     return tasks
   }
 
@@ -929,7 +942,7 @@ export default async function activate(orca) {
     let cached = finishedCache.get(sessionId)
     if (!cached || cached.liveKey !== liveKey || Date.now() - cached.at > 5000) {
       cached = { liveKey, at: Date.now(), blocks: readFinishedCommands(sessionId) }
-      finishedCache.set(sessionId, cached)
+      remember(finishedCache, sessionId, cached, 40)
     }
     return cached.blocks
   }
@@ -1171,16 +1184,7 @@ export default async function activate(orca) {
         const activeNativeSubs = nativeSubs.filter((s) => s.parentSessionId === activeSessionId)
         const agySubs = extractAgySubagentsFromHistory(activeSessionId, hist?.page?.items ?? [])
         for (const s of agySubs) {
-          const alreadyTracked = activeNativeSubs.some(
-            (n) =>
-              (n.run && n.run === s.subagentId) ||
-              (n.title === s.title &&
-                (n.state === 'working' ||
-                  n.state === 'waiting' ||
-                  !s.updatedAt ||
-                  !n.startedAt ||
-                  Math.abs(n.startedAt - s.updatedAt) < 120000)),
-          )
+          const alreadyTracked = activeNativeSubs.some(n => sameRun(n, s))
           if (alreadyTracked) continue
           items.push({
             ...s,
@@ -1273,7 +1277,7 @@ export default async function activate(orca) {
           }
         })
         const sliced = blocks.slice(-180)
-        transcriptCache.set(item.id, { at: Date.now(), blocks: sliced, working })
+        remember(transcriptCache, item.id, { at: Date.now(), blocks: sliced, working }, 40)
         return { blocks: sliced, working }
       } catch {
         return cached ? { blocks: cached.blocks, working: cached.working } : { blocks: [], working: false }
@@ -1507,9 +1511,8 @@ export default async function activate(orca) {
       )
       const count = working.length
       const text = count === 1 ? t('status.one') : t('status.many', { count })
-      const key = `${activeLocale}|${count}|${text}`
+      const key = `${activeLocale}|${count}|${text}` + JSON.stringify(working.map(w => [w.id, w.title, w.agent]))
       if (key === lastStatusKey) return
-      lastStatusKey = key
       await orca.host.call('statusBar.update', {
         id: 'activos',
         text,
@@ -1521,6 +1524,7 @@ export default async function activate(orca) {
             ? working.map((w) => `${w.title} (${w.agent})`).join('\n')
             : t('status.noneActive'),
       })
+      lastStatusKey = key
     } finally {
       statusBarInFlight = false
     }
