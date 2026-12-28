@@ -4,6 +4,10 @@
 
 An Orca plugin that adds a live right-sidebar panel and status bar badge to inspect and control native subagents, orchestration workers, and background commands in real time.
 
+![See every subagent and worker running for you, live, without hunting through tabs.](assets/cover.png)
+
+**See every subagent and worker running for you, live, without hunting through tabs.**
+
 ## Preview
 
 ![Subagents & Workers preview](assets/preview.png)
