@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 // Live right-sidebar reader and controller for Orca native subagents, orchestration workers, and background commands.
 import { execFile } from 'node:child_process'
 import { closeSync, existsSync, fstatSync, openSync, readSync, watch } from 'node:fs'
@@ -529,6 +530,19 @@ function readNativeSubagentsForSessions(parentSessionIds) {
   if (!parentSessionIds.length) return []
   return (
     withReadOnlyDb(AGENT_DB_PATH, (db) => {
+      // Orca may index several names for one item. Deduplicate before applying the parent limit.
+      let indexed
+      try {
+        indexed = db.prepare(
+          `SELECT j.item_id, j.payload_json, j.sequence
+           FROM (SELECT DISTINCT session_id, epoch, item_id FROM journal_item_subagent_names WHERE session_id = ?) n
+           CROSS JOIN journal_items j USING (session_id, epoch, item_id)
+           WHERE j.subagent_row = 1 AND (j.hidden IS NULL OR j.hidden = 0)
+           ORDER BY j.sequence DESC, j.epoch, j.ordinal LIMIT 25`,
+        )
+      } catch {
+        // Hosts without the names table still support the original journal query.
+      }
       const stmt = db.prepare(
         `SELECT item_id, payload_json, sequence
          FROM journal_items
@@ -540,7 +554,7 @@ function readNativeSubagentsForSessions(parentSessionIds) {
       for (const parentSessionId of parentSessionIds) {
         let rows = []
         try {
-          rows = stmt.all(parentSessionId)
+          rows = (indexed || stmt).all(parentSessionId)
         } catch {
           rows = []
         }
@@ -718,7 +732,7 @@ function extractAgySubagentsFromHistory(parentSessionId, items) {
 
 // Background commands: the live roster comes from Orca itself; the journal only adds command text and past runs.
 const OUTPUT_TAIL_BYTES = 24000
-const commandLaunchCache = new Map() // toolUseId -> { command, outputFile }
+const commandLaunchCache = new Map()
 
 function commandState(raw) {
   const s = String(raw ?? '').toLowerCase()
@@ -730,8 +744,9 @@ function commandState(raw) {
 
 function readCommandLaunch(sessionId, toolUseId) {
   if (!toolUseId) return null
-  const cached = commandLaunchCache.get(toolUseId)
-  if (cached) return cached
+  const key = JSON.stringify([sessionId, toolUseId])
+  const cached = commandLaunchCache.get(key)
+  if (cached && Date.now() < cached.until) return cached.value
   const row = withReadOnlyDb(AGENT_DB_PATH, (db) =>
     db
       .prepare(
@@ -742,12 +757,15 @@ function readCommandLaunch(sessionId, toolUseId) {
       )
       .get(sessionId, sessionId, toolUseId),
   )
-  if (!row) return null
+  if (!row) {
+    remember(commandLaunchCache, key, { value: null, until: Date.now() + 10000 }, 200)
+    return null
+  }
   try {
     const body = JSON.parse(row.payload_json)?.body ?? {}
     const outputFile = /Output is being written to: (.+?\.output)/.exec(String(body.output?.head ?? ''))?.[1] || ''
     const launch = { command: String(body.input?.command ?? ''), outputFile }
-    if (outputFile) remember(commandLaunchCache, toolUseId, launch, 200)
+    remember(commandLaunchCache, key, { value: launch, until: outputFile ? Infinity : Date.now() + 10000 }, 200)
     return launch
   } catch {
     return null
@@ -795,6 +813,14 @@ function readOutputTail(file) {
 }
 
 export default async function activate(orca) {
+  let preview = null
+  function rememberList(listing, snap) {
+    if (listing && listing === uiCache.data && uiCache.at && !snap.selectedId && snap.items) {
+      preview = { at: Date.now(), scope: scope(listing), snap }
+    }
+    return snap
+  }
+  let stopped = false
   const waiters = new Set()
   function wake() {
     for (const fn of waiters) fn()
@@ -802,7 +828,7 @@ export default async function activate(orca) {
   }
   function sleepOrWake(ms, signal) {
     return new Promise((resolve) => {
-      if (signal?.aborted) return resolve()
+      if (stopped || signal?.aborted) return resolve()
       const done = () => {
         clearTimeout(timer)
         waiters.delete(done)
@@ -858,6 +884,7 @@ export default async function activate(orca) {
     try {
       orca.settings.onDidChange(async () => {
         await loadSettings()
+        preview = null
         invalidateUi()
         wake()
         scheduleStatusBar(150)
@@ -947,14 +974,14 @@ export default async function activate(orca) {
     return cached.blocks
   }
 
-  async function collectCommands(sessionIds, activeSessionId, openCommandSession) {
+  async function collectCommands(sessionIds, activeSessionId, openCommandSession, quick) {
     const out = []
     const rosters = await Promise.all(sessionIds.map(liveCommandsOf))
     sessionIds.forEach((parentSessionId, idx) => {
       const live = rosters[idx]
       const base = { kind: 'command', agent: 'command', model: '', parentSessionId, isHiddenWorkspace: true }
       for (const task of live) {
-        const launch = readCommandLaunch(parentSessionId, task.toolUseId)
+        const launch = quick ? null : readCommandLaunch(parentSessionId, task.toolUseId)
         const tail = readOutputTail(launch?.outputFile)
         out.push({
           ...base,
@@ -986,7 +1013,7 @@ export default async function activate(orca) {
     return out
   }
 
-  async function collectAll() {
+  async function collectAll({ includeFinished = true, quick = false } = {}) {
     const ui = await getUiState()
     const activeSessionId = ui?.activeSessionId || null
     const snapshots = ui?.snapshots ?? []
@@ -1199,6 +1226,9 @@ export default async function activate(orca) {
       }
     }
 
+    // The badge counts only workers and subagents. Skip command history and output files.
+    if (!includeFinished) return { allItems: items }
+
     // 5. Background commands: live ones from every busy chat, finished ones only from the chat on screen
     // or from the chat of the command being read, so its detail survives when it ends.
     const openCommandSession = selectedId?.startsWith('cmd:') ? selectedId.split(':')[1] : null
@@ -1206,7 +1236,7 @@ export default async function activate(orca) {
       .filter((o) => o.tab.chatStatus?.workingMode === 'monitoring' || o.tab.chatStatus?.state === 'working')
       .map((o) => o.tab.sessionId)
     items.push(
-      ...(await collectCommands([...new Set([activeSessionId, openCommandSession, ...busy].filter(Boolean))], activeSessionId, openCommandSession)).map((c) => ({
+      ...(await collectCommands([...new Set([activeSessionId, openCommandSession, ...busy].filter(Boolean))], activeSessionId, openCommandSession, quick)).map((c) => ({
         ...c,
         parentTitle: parentTitleOf(c.parentSessionId),
         workspaceName: tabBySession.get(c.parentSessionId)?.workspaceName || '',
@@ -1231,6 +1261,7 @@ export default async function activate(orca) {
 
     return {
       activeSessionId,
+      listing: ui,
       activeTitle: ui?.activeTitle || '',
       allItems: items,
     }
@@ -1337,8 +1368,13 @@ export default async function activate(orca) {
     return `${payload.locale || ''}#${payload.activeSessionId || ''}#${payload.selectedId || ''}#${itemsSig}#${blocksSig}`
   }
 
-  async function buildSnapshot() {
-    const { activeSessionId, activeTitle, allItems } = await collectAll()
+  function scope(ui) {
+    return JSON.stringify([ui.wsKey, ui.activeSessionId, ui.snapshots.map(s =>
+      [s.worktree, (s.tabs || []).map(tab => tab.sessionId)])])
+  }
+
+  async function buildSnapshot(quick = false) {
+    const { listing, activeSessionId, activeTitle, allItems } = await collectAll({ quick })
     const chosen = selectedId ? allItems.find((i) => i.id === selectedId) ?? null : null
     if (selectedId && !chosen) selectedId = null
 
@@ -1408,8 +1444,8 @@ export default async function activate(orca) {
       })),
       blocks: trimmedBlocks,
     }
-    payload.sig = signatureOf(payload)
-    return payload
+    payload.sig = createHash('sha256').update(signatureOf(payload)).digest('hex')
+    return rememberList(listing, payload)
   }
 
   orca.panels.handle('select', async (input) => {
@@ -1490,10 +1526,18 @@ export default async function activate(orca) {
       }
     }
     const lastSig = input?.sig || ''
+    if (!lastSig && !selectedId && preview && Date.now() - preview.at < 15000) {
+      invalidateUi()
+      const ui = await getUiState()
+      if (ui && uiCache.at && !selectedId && preview?.scope === scope(ui) && preview.snap.locale === activeLocale) {
+        return preview.snap
+      }
+    }
     const until = Date.now() + 20000
     for (;;) {
-      const snap = await buildSnapshot()
-      if (snap.sig !== lastSig || Date.now() > until || signal?.aborted) {
+      const snap = await buildSnapshot(!lastSig && !selectedId)
+
+      if (stopped || snap.sig !== lastSig || Date.now() > until || signal?.aborted) {
         return snap
       }
       await sleepOrWake(1500, signal)
@@ -1505,7 +1549,7 @@ export default async function activate(orca) {
     if (!orca.host.has('statusBar.update') || statusBarInFlight) return
     statusBarInFlight = true
     try {
-      const { allItems } = await collectAll()
+      const { allItems } = await collectAll({ includeFinished: false })
       const working = allItems.filter(
         (i) => (i.kind === 'worker' || i.kind === 'subagent') && (i.state === 'working' || i.state === 'waiting'),
       )
@@ -1573,6 +1617,8 @@ export default async function activate(orca) {
   }
 
   cleanupActive = () => {
+    stopped = true
+    wake()
     if (statusInterval) clearInterval(statusInterval)
     if (statusDebounce) clearTimeout(statusDebounce)
     if (dbWatchDebounce) clearTimeout(dbWatchDebounce)
@@ -1591,5 +1637,6 @@ export default async function activate(orca) {
 let cleanupActive = null
 export function deactivate() {
   cleanupActive?.()
+  commandLaunchCache.clear()
   cleanupActive = null
 }
