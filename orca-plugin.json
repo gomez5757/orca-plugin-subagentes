@@ -5,7 +5,7 @@
   "id": "subagentes",
   "publisher": "gomez5757",
   "name": "Subagents & Workers",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Live right-sidebar viewer and controller for native subagents, orchestration workers, and background commands in Orca.",
   "license": "MIT",
   "repository": "https://github.com/gomez5757/orca-plugin-subagentes",
